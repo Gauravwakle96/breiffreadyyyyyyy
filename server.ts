@@ -50,7 +50,7 @@ const aiConfig: {
   activeModel: AllowedModel;
   usageLimitPerHour: number;
 } = {
-  activeModel: 'gemini-helium',
+  activeModel: 'gemini-3.5-flash-lite',
   usageLimitPerHour: 120,
 };
 
@@ -193,17 +193,42 @@ async function runStructuredGemini<T>(opts: {
     aiUsage.totalRequests += 1;
     aiUsage.estimatedInputChars += opts.systemInstruction.length + promptInput.length;
 
-    const interaction = await ai.interactions.create({
-      model: selectedModel,
-      system_instruction: opts.systemInstruction,
-      input: promptInput,
-      store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: opts.jsonSchema,
-      },
-    });
+    const AI_ATTEMPT_TIMEOUT_MS = 90_000;
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+    let interaction;
+    try {
+      interaction = await Promise.race([
+        ai.interactions.create({
+          model: selectedModel,
+          system_instruction: opts.systemInstruction,
+          input: promptInput,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: opts.jsonSchema,
+          },
+        }),
+        new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(() => {
+            const timeoutErr = new Error(
+              `Gemini (${selectedModel}) took longer than ${AI_ATTEMPT_TIMEOUT_MS / 1000}s to respond. Retry or switch to gemini-3.5-flash-lite.`
+            ) as Error & { status?: number; code?: string };
+            timeoutErr.status = 504;
+            timeoutErr.code = 'TIMEOUT';
+            reject(timeoutErr);
+          }, AI_ATTEMPT_TIMEOUT_MS);
+        }),
+      ]);
+    } catch (callErr) {
+      const anyCallErr = callErr as { code?: string };
+      if (anyCallErr?.code === 'TIMEOUT') {
+        recordAiError(opts.endpoint, 'TIMEOUT', `Timed out after ${AI_ATTEMPT_TIMEOUT_MS / 1000}s on ${selectedModel}.`);
+      }
+      throw callErr;
+    } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+    }
 
     const rawText = interaction.output_text?.trim() || '';
     aiUsage.estimatedOutputChars += rawText.length;
@@ -263,7 +288,7 @@ function handleAiError(res: Response, err: unknown, endpoint = '/api/ai'): void 
     });
     return;
   }
-  if (anyErr?.code !== 'SCHEMA_INVALID' && anyErr?.code !== 'HOURLY_CAP_REACHED') {
+  if (anyErr?.code !== 'SCHEMA_INVALID' && anyErr?.code !== 'HOURLY_CAP_REACHED' && anyErr?.code !== 'TIMEOUT') {
     recordAiError(endpoint, anyErr?.code || 'AI_ERROR', rawMessage);
   }
   const status = anyErr?.status && anyErr.status >= 400 && anyErr.status < 600 ? anyErr.status : 500;
@@ -297,15 +322,75 @@ interface AuthedRequest extends Request {
   authToken?: string;
 }
 
-function extractBearerToken(req: Request): string | undefined {
+function parseCookies(req: Request): Record<string, string> {
+  const header = req.headers.cookie;
+  if (!header) return {};
+  const out: Record<string, string> = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    out[k] = decodeURIComponent(v);
+  }
+  return out;
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const attrs = [
+    `bs_session=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${12 * 3600}`,
+    ...(isHttps ? ['Secure', 'SameSite=None', 'Partitioned'] : ['SameSite=Lax']),
+  ];
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const attrs = [
+    'bs_session=',
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=0',
+    ...(isHttps ? ['Secure', 'SameSite=None', 'Partitioned'] : ['SameSite=Lax']),
+  ];
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function isSameOriginForCookieMutation(req: Request): boolean {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  const host = (req.headers['x-forwarded-host'] || req.headers.host || '').toString().split(',')[0].trim();
+  if (!host) return false;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
+function extractSessionToken(req: Request): { token?: string; viaCookie: boolean } {
   const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) return undefined;
-  const token = header.slice('Bearer '.length).trim();
-  return token.length >= 16 ? token : undefined;
+  if (header && header.startsWith('Bearer ')) {
+    const token = header.slice('Bearer '.length).trim();
+    if (token.length >= 16) return { token, viaCookie: false };
+  }
+  const cookieToken = parseCookies(req).bs_session;
+  if (cookieToken && cookieToken.length >= 16) {
+    return { token: cookieToken, viaCookie: true };
+  }
+  return { viaCookie: false };
 }
 
 function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
-  const token = extractBearerToken(req);
+  const { token, viaCookie } = extractSessionToken(req);
+  if (viaCookie && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && !isSameOriginForCookieMutation(req)) {
+    res.status(403).json({ error: 'Cross-origin request rejected.', code: 'CSRF_REJECTED' });
+    return;
+  }
   const user = getUserBySessionToken(token);
   if (!user || !token) {
     res.status(401).json({ error: 'Authentication required. Please sign in.', code: 'UNAUTHORIZED' });
@@ -318,6 +403,7 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
 
 async function createServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '4mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -334,7 +420,7 @@ async function createServer() {
     res.json(getUsageSnapshot());
   });
 
-  app.patch('/api/ai/config', (req: Request, res: Response) => {
+  app.patch('/api/ai/config', requireAuth, (req: Request, res: Response) => {
     const schema = z.object({
       activeModel: z.enum(ALLOWED_MODELS).optional(),
       usageLimitPerHour: z.number().int().min(10).max(500).optional(),
@@ -354,7 +440,7 @@ async function createServer() {
   });
 
   /* ── Real Document Parsing Route (TXT, MD, CSV, PDF, DOCX) ── */
-  app.post('/api/documents/parse', (req: Request, res: Response) => {
+  app.post('/api/documents/parse', aiRateLimit, (req: Request, res: Response) => {
     upload.single('file')(req, res, async (uploadErr: unknown) => {
       if (uploadErr) {
         const msg = uploadErr instanceof Error ? uploadErr.message : 'Upload failed.';
@@ -378,7 +464,7 @@ async function createServer() {
     });
   });
 
-  /* ── Account Auth Routes (scrypt + random salt + in-memory Bearer sessions) ── */
+  /* ── Account Auth Routes (scrypt + random salt + persisted hashed sessions + HttpOnly cookie) ── */
 
   app.post('/api/auth/register', authRateLimit, (req: Request, res: Response) => {
     const schema = z.object({
@@ -399,6 +485,7 @@ async function createServer() {
       res.status(result.status).json({ error: result.error, code: 'AUTH_ERROR' });
       return;
     }
+    setSessionCookie(req, res, result.token);
     res.status(201).json(result);
   });
 
@@ -417,6 +504,7 @@ async function createServer() {
       res.status(result.status).json({ error: result.error, code: 'AUTH_ERROR' });
       return;
     }
+    setSessionCookie(req, res, result.token);
     res.json(result);
   });
 
@@ -428,6 +516,7 @@ async function createServer() {
     if (req.authToken) {
       revokeSessionToken(req.authToken);
     }
+    clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 

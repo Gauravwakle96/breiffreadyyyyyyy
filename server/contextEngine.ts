@@ -1,7 +1,50 @@
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import type { DocumentChunk, DocumentKind, ProjectDocument } from '../src/types/buildsignal.ts';
-import { chunkDocumentText } from '../src/engine/context.ts';
+
+function chunkDocumentText(
+  docId: string,
+  docName: string,
+  rawText: string,
+  maxChunkChars = 900,
+  overlap = 120
+): DocumentChunk[] {
+  const cleaned = rawText.replace(/\r\n/g, '\n').trim();
+  if (!cleaned) return [];
+
+  const chunks: DocumentChunk[] = [];
+  let cursor = 0;
+  let index = 0;
+
+  while (cursor < cleaned.length && index < 80) {
+    let end = Math.min(cleaned.length, cursor + maxChunkChars);
+    if (end < cleaned.length) {
+      const lastParagraph = cleaned.lastIndexOf('\n\n', end);
+      const lastNewline = cleaned.lastIndexOf('\n', end);
+      const lastSentence = cleaned.lastIndexOf('. ', end);
+      const breakPoint = Math.max(lastParagraph, lastNewline, lastSentence);
+      if (breakPoint > cursor + Math.floor(maxChunkChars * 0.45)) {
+        end = breakPoint + 1;
+      }
+    }
+    const text = cleaned.slice(cursor, end).trim();
+    if (text.length > 0) {
+      chunks.push({
+        id: `${docId}-C${index + 1}`,
+        docId,
+        docName,
+        index,
+        text,
+        locationLabel: `${docName} · Section ${index + 1}`,
+      });
+      index += 1;
+    }
+    if (end >= cleaned.length) break;
+    cursor = Math.max(cursor + 1, end - overlap);
+  }
+
+  return chunks;
+}
 
 const require = createRequire(import.meta.url);
 

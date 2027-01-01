@@ -1,23 +1,26 @@
 import React, { useState } from 'react';
-import { Check, CheckCircle2, CircleHelp, Copy, MessageSquare, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, CircleHelp, Copy, Globe2, MessageSquare, XCircle } from 'lucide-react';
 import type { Project, Requirement } from '../../types/buildsignal';
 import { StatusText } from '../shared/UiPrimitives';
 
 export function ClientReviewView({
   project,
+  isPublicReviewSession,
   onClientDecision,
   onSelectScenario,
   onAddComment,
   onNotify,
 }: {
   project: Project;
+  isPublicReviewSession?: boolean;
   onClientDecision: (reqId: string, approval: NonNullable<Requirement['clientApproval']>) => void;
   onSelectScenario: (scenarioId: string, optionId: string) => void;
-  onAddComment: (msg: string, relatedRequirementId?: string) => void;
+  onAddComment: (msg: string, relatedRequirementId?: string, authorName?: string) => void;
   onNotify: (text: string, tone?: 'info' | 'success' | 'error') => void;
 }) {
   const [commentText, setCommentText] = useState('');
   const [commentReqId, setCommentReqId] = useState<string>('');
+  const [authorName, setAuthorName] = useState(project.clientName || 'Client Reviewer');
   const [copiedLink, setCopiedLink] = useState(false);
 
   const shareUrl = `${window.location.origin}/?review=${project.reviewToken}`;
@@ -33,7 +36,7 @@ export function ClientReviewView({
   function handleSubmitComment(e: React.FormEvent) {
     e.preventDefault();
     if (!commentText.trim()) return;
-    onAddComment(commentText.trim(), commentReqId || undefined);
+    onAddComment(commentText.trim(), commentReqId || undefined, authorName.trim() || 'Client Reviewer');
     setCommentText('');
   }
 
@@ -41,36 +44,52 @@ export function ClientReviewView({
 
   return (
     <div className="space-y-6 view-enter">
-      {/* Transparent Local Simulation Disclosure */}
-      <div className="bg-[#0E131F] border border-violet-500/35 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <p className="text-xs font-semibold text-violet-300">
-            Simulated Local Client Review Session
-          </p>
-          <p className="text-xs text-slate-300 mt-0.5">
-            This view demonstrates the clean client-facing approval flow without internal engineering controls.
-            It runs locally in browser storage and does not represent multi-user cloud authentication.
-          </p>
+      {/* Transparent Sync Mode Banner */}
+      <div
+        className={`rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border ${
+          isPublicReviewSession
+            ? 'bg-[#F2F0EB] border-[#0F0E0D]/40'
+            : 'bg-[#FDF2E4]/85 border-[#F0CAA1]'
+        }`}
+      >
+        <div className="flex items-start gap-2.5">
+          <Globe2 className={`w-4 h-4 mt-0.5 shrink-0 ${isPublicReviewSession ? 'text-[#0F0E0D]' : 'text-[#9A3F0B]'}`} />
+          <div>
+            <p className={`text-xs font-bold ${isPublicReviewSession ? 'text-[#0F0E0D]' : 'text-[#9A3F0B]'}`}>
+              {isPublicReviewSession
+                ? 'Live Shared Client Review Link — Server Synced'
+                : project.isDemo
+                ? 'Demo Client Review Session (Local Preview)'
+                : 'Account Project Review — Syncs via Share Link'}
+            </p>
+            <p className="text-xs text-[#4F4B45] mt-0.5">
+              {isPublicReviewSession
+                ? 'Your approvals and comments save directly to the project owner’s server record via this secure token.'
+                : project.isDemo
+                ? 'Save a copy to your account to generate a live server-synced share link for real external clients.'
+                : 'Share this link with your client. Their approvals and comments sync straight back to your server record.'}
+            </p>
+          </div>
         </div>
         <button
           type="button"
           onClick={handleCopyLink}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-100 border border-[#2E3D59] rounded-md hover:bg-[#141B2B] whitespace-nowrap shrink-0"
+          className="btn-spring inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F0E0D] bg-[#FFFFFF] border border-[#D4CEC4] rounded-xl hover:bg-[#F2F0EB] whitespace-nowrap shrink-0"
         >
-          {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-          {copiedLink ? 'Copied' : 'Copy Review Link'}
+          {copiedLink ? <Check className="w-3.5 h-3.5 text-[#0F0E0D]" /> : <Copy className="w-3.5 h-3.5" />}
+          {copiedLink ? 'Copied!' : 'Copy Review Link'}
         </button>
       </div>
 
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-100">{project.name} — Client Sign-Off</h1>
-          <p className="text-sm text-slate-400 mt-1">
-            Review confirmed items, choose preferred options, reject assumptions, and leave written clarifications.
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#0F0E0D]">{project.name} — Client Sign-Off</h1>
+          <p className="text-sm text-[#4F4B45] mt-1">
+            Approve confirmed items, ask for clarification, reject assumptions, and leave written replies.
           </p>
         </div>
-        <p className="font-mono text-xs text-[#22D3EE] tabular-nums">
-          {approvedCount}/{project.requirements.length} requirements approved
+        <p className="font-mono text-xs font-bold text-[#0F0E0D] bg-[#F2F0EB] border border-[#D4CEC4] px-3 py-1.5 rounded-lg tabular-nums">
+          {approvedCount}/{project.requirements.length} approved
         </p>
       </div>
 
@@ -79,32 +98,32 @@ export function ClientReviewView({
         {project.requirements.map((r) => (
           <div
             key={r.id}
-            className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+            className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 card-lift"
           >
             <div className="space-y-1.5 flex-1">
               <div className="flex flex-wrap items-center gap-x-2.5 text-xs">
-                <span className="font-mono text-slate-400 tabular-nums">{r.id}</span>
-                <span className="text-slate-600">·</span>
+                <span className="font-mono font-semibold text-[#767169] tabular-nums">{r.id}</span>
+                <span className="text-[#D4CEC4]">·</span>
                 <StatusText status={r.status} />
-                <span className="text-slate-600">·</span>
-                <span className="text-slate-300 font-medium">
+                <span className="text-[#D4CEC4]">·</span>
+                <span className="text-[#0F0E0D] font-semibold">
                   Client: {r.clientApproval || 'Pending'}
                 </span>
               </div>
-              <h2 className="text-sm font-semibold text-slate-100">{r.title}</h2>
-              <p className="text-xs text-slate-300 leading-relaxed">{r.description}</p>
+              <h2 className="text-sm font-bold text-[#0F0E0D]">{r.title}</h2>
+              <p className="text-xs text-[#4F4B45] leading-relaxed">{r.description}</p>
               {r.evidenceQuote && (
-                <p className="text-xs text-slate-400 italic">Your wording: “{r.evidenceQuote}”</p>
+                <p className="text-xs text-[#767169] italic">Your wording: “{r.evidenceQuote}”</p>
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => onClientDecision(r.id, 'Approved')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors ${
+                className={`btn-spring inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border ${
                   r.clientApproval === 'Approved'
-                    ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
-                    : 'border-[#1F293D] text-slate-200 hover:bg-[#141B2B]'
+                    ? 'bg-[#0F0E0D] border-[#0F0E0D] text-white check-pop'
+                    : 'bg-[#F7F6F3] border-[#E6E2DA] text-[#0F0E0D] hover:bg-[#F2F0EB]'
                 }`}
               >
                 <CheckCircle2 className="w-3.5 h-3.5" /> Approve
@@ -112,10 +131,10 @@ export function ClientReviewView({
               <button
                 type="button"
                 onClick={() => onClientDecision(r.id, 'Clarification Requested')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors ${
+                className={`btn-spring inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border ${
                   r.clientApproval === 'Clarification Requested'
-                    ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
-                    : 'border-[#1F293D] text-slate-200 hover:bg-[#141B2B]'
+                    ? 'bg-[#FDF2E4] border-[#CA8A04] text-[#9A3F0B] check-pop'
+                    : 'bg-[#F7F6F3] border-[#E6E2DA] text-[#0F0E0D] hover:bg-[#FDF2E4]/60'
                 }`}
               >
                 <CircleHelp className="w-3.5 h-3.5" /> Clarify
@@ -123,10 +142,10 @@ export function ClientReviewView({
               <button
                 type="button"
                 onClick={() => onClientDecision(r.id, 'Rejected')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors ${
+                className={`btn-spring inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border ${
                   r.clientApproval === 'Rejected'
-                    ? 'bg-red-500/20 border-red-500/50 text-red-300'
-                    : 'border-[#1F293D] text-slate-200 hover:bg-[#141B2B]'
+                    ? 'bg-[#FEF2F2] border-[#DC2626] text-[#B91C1C] check-pop'
+                    : 'bg-[#F7F6F3] border-[#E6E2DA] text-[#0F0E0D] hover:bg-[#FEF2F2]'
                 }`}
               >
                 <XCircle className="w-3.5 h-3.5" /> Reject
@@ -138,12 +157,12 @@ export function ClientReviewView({
 
       {/* Scenario Choices for Client */}
       {project.scenarioGroups.length > 0 && (
-        <section className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 space-y-4">
-          <h2 className="text-sm font-semibold text-slate-100">Open Option Decisions</h2>
+        <section className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-2xl p-5 space-y-4">
+          <h2 className="text-sm font-bold text-[#0F0E0D]">Open Option Decisions</h2>
           <div className="space-y-4">
             {project.scenarioGroups.map((s) => (
-              <div key={s.id} className="border-t border-[#1F293D] pt-4 first:border-t-0 first:pt-0 space-y-2">
-                <p className="text-xs font-medium text-slate-200">
+              <div key={s.id} className="border-t border-[#E6E2DA] pt-4 first:border-t-0 first:pt-0 space-y-2">
+                <p className="text-xs font-semibold text-[#0F0E0D]">
                   {s.domain}: “{s.ambiguousPhrase}”
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
@@ -152,14 +171,14 @@ export function ClientReviewView({
                       key={opt.id}
                       type="button"
                       onClick={() => onSelectScenario(s.id, opt.id)}
-                      className={`text-left p-3 rounded-md border text-xs transition-colors ${
+                      className={`btn-spring text-left p-3.5 rounded-xl border text-xs ${
                         s.selectedOptionId === opt.id
-                          ? 'border-[#22D3EE] bg-[#22D3EE]/10 text-slate-100'
-                          : 'border-[#1F293D] bg-[#07090F] text-slate-300 hover:border-[#2E3D59]'
+                          ? 'border-[#0F0E0D] bg-[#F2F0EB] text-[#0F0E0D]'
+                          : 'border-[#E6E2DA] bg-[#F7F6F3] text-[#4F4B45] hover:border-[#0F0E0D]/40'
                       }`}
                     >
-                      <p className="font-semibold">{opt.label}</p>
-                      <p className="mt-1 text-slate-400">{opt.performanceTarget}</p>
+                      <p className="font-bold text-[#0F0E0D]">{opt.label}</p>
+                      <p className="mt-1 text-[#4F4B45]">{opt.performanceTarget}</p>
                     </button>
                   ))}
                 </div>
@@ -170,19 +189,25 @@ export function ClientReviewView({
       )}
 
       {/* Client Comments */}
-      <section className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 space-y-4">
+      <section className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-2xl p-5 space-y-4">
         <div className="flex items-center gap-2">
-          <MessageSquare className="w-4 h-4 text-[#22D3EE]" />
-          <h2 className="text-sm font-semibold text-slate-100">Review Comments</h2>
+          <MessageSquare className="w-4 h-4 text-[#0F0E0D]" />
+          <h2 className="text-sm font-bold text-[#0F0E0D]">Review Comments</h2>
         </div>
 
         <form onSubmit={handleSubmitComment} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+          <input
+            value={authorName}
+            onChange={(e) => setAuthorName(e.target.value)}
+            placeholder="Your name"
+            className="sm:col-span-3 px-3 py-2 text-xs bg-[#F7F6F3] border border-[#E6E2DA] rounded-lg text-[#0F0E0D] focus:border-[#0F0E0D] focus:outline-none"
+          />
           <select
             value={commentReqId}
             onChange={(e) => setCommentReqId(e.target.value)}
-            className="sm:col-span-3 px-3 py-2 text-xs bg-[#07090F] border border-[#1F293D] rounded-md text-slate-200"
+            className="sm:col-span-2 px-3 py-2 text-xs bg-[#F7F6F3] border border-[#E6E2DA] rounded-lg text-[#0F0E0D] focus:border-[#0F0E0D] focus:outline-none"
           >
-            <option value="">General Project Comment</option>
+            <option value="">General</option>
             {project.requirements.map((r) => (
               <option key={r.id} value={r.id}>{r.id}</option>
             ))}
@@ -190,32 +215,32 @@ export function ClientReviewView({
           <input
             value={commentText}
             onChange={(e) => setCommentText(e.target.value)}
-            placeholder="Add clarification answer or feedback (simulated client)..."
-            className="sm:col-span-7 px-3 py-2 text-xs bg-[#07090F] border border-[#1F293D] rounded-md text-slate-100"
+            placeholder="Add clarification answer or feedback..."
+            className="sm:col-span-5 px-3 py-2 text-xs bg-[#F7F6F3] border border-[#E6E2DA] rounded-lg text-[#0F0E0D] focus:border-[#0F0E0D] focus:outline-none"
           />
           <button
             type="submit"
             disabled={!commentText.trim()}
-            className="sm:col-span-2 px-3 py-2 text-xs font-medium bg-[#22D3EE] text-[#07090F] rounded-md hover:bg-cyan-300 disabled:opacity-50"
+            className="btn-spring sm:col-span-2 px-3 py-2 text-xs font-bold bg-[#0F0E0D] text-white rounded-lg hover:bg-[#232220] disabled:opacity-50"
           >
             Post
           </button>
         </form>
 
-        <div className="divide-y divide-[#1F293D]">
+        <div className="divide-y divide-[#E6E2DA]">
           {project.comments.length === 0 ? (
-            <p className="text-xs text-slate-400 pt-2">No review comments posted yet.</p>
+            <p className="text-xs text-[#767169] pt-2">No review comments posted yet.</p>
           ) : (
             project.comments.map((c) => (
               <div key={c.id} className="py-3 text-xs">
-                <div className="flex items-center justify-between gap-2 text-slate-400">
+                <div className="flex items-center justify-between gap-2 text-[#767169]">
                   <span>
-                    <strong className="text-slate-200">{c.authorName}</strong> · {c.role}
+                    <strong className="text-[#0F0E0D]">{c.authorName}</strong> · {c.role}
                     {c.relatedRequirementId ? ` · ${c.relatedRequirementId}` : ''}
                   </span>
                   <span className="font-mono text-[11px]">{new Date(c.createdAt).toLocaleString()}</span>
                 </div>
-                <p className="mt-1 text-slate-200 leading-relaxed">{c.message}</p>
+                <p className="mt-1 text-[#0F0E0D] leading-relaxed">{c.message}</p>
               </div>
             ))
           )}

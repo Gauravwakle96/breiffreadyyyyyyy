@@ -34,8 +34,8 @@ export function ScenarioSimulatorView({
     <div className="space-y-6 view-enter">
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-100">Scenario Simulator</h1>
-          <p className="text-sm text-slate-400 mt-1">
+          <h1 className="text-2xl font-bold text-[#0F0E0D]">Scenario Simulator</h1>
+          <p className="text-sm text-[#767169] mt-1">
             Compare plausible interpretations of vague requirements before coding begins. Planning estimates are illustrative — never presented as executed load tests.
           </p>
         </div>
@@ -44,7 +44,7 @@ export function ScenarioSimulatorView({
           <select
             value={targetReqId}
             onChange={(e) => setTargetReqId(e.target.value)}
-            className="px-3 py-1.5 text-xs bg-[#0E131F] border border-[#1F293D] rounded-md text-slate-100 max-w-[240px]"
+            className="px-3 py-1.5 text-xs bg-[#FFFFFF] border border-[#E6E2DA] rounded-md text-[#0F0E0D] max-w-[240px]"
           >
             {project.requirements.map((r) => (
               <option key={r.id} value={r.id}>
@@ -56,7 +56,7 @@ export function ScenarioSimulatorView({
             type="button"
             disabled={isGenerating || !targetReqId}
             onClick={() => onGenerateScenarioForReq(targetReqId, 'gemini')}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#22D3EE] text-[#07090F] rounded-md hover:bg-cyan-300 disabled:opacity-50 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#0F0E0D] text-white rounded-md hover:bg-[#232220] disabled:opacity-50 whitespace-nowrap"
           >
             {isGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
             Generate (Gemini)
@@ -65,20 +65,20 @@ export function ScenarioSimulatorView({
       </div>
 
       {project.scenarioGroups.length === 0 ? (
-        <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-10 text-center">
-          <p className="text-sm text-slate-300">No scenario simulations created yet for this project.</p>
-          <p className="text-xs text-slate-400 mt-1">
+        <div className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-lg p-10 text-center">
+          <p className="text-sm text-[#4F4B45]">No scenario simulations created yet for this project.</p>
+          <p className="text-xs text-[#767169] mt-1">
             Choose a requirement above and generate alternative interpretations.
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Ambiguity Queue */}
-          <div className="lg:col-span-4 bg-[#0E131F] border border-[#1F293D] rounded-lg overflow-hidden self-start">
-            <div className="px-4 py-3 border-b border-[#1F293D] text-xs font-medium text-slate-300">
+          <div className="lg:col-span-4 bg-[#FFFFFF] border border-[#E6E2DA] rounded-lg overflow-hidden self-start">
+            <div className="px-4 py-3 border-b border-[#E6E2DA] text-xs font-medium text-[#4F4B45]">
               Ambiguous Requirements ({project.scenarioGroups.length})
             </div>
-            <div className="divide-y divide-[#1F293D]">
+            <div className="divide-y divide-[#E6E2DA]">
               {project.scenarioGroups.map((s) => {
                 const selected = s.id === activeGroup?.id;
                 const locked = Boolean(s.selectedOptionId);
@@ -88,24 +88,24 @@ export function ScenarioSimulatorView({
                     type="button"
                     onClick={() => setActiveId(s.id)}
                     className={`w-full text-left px-4 py-3.5 transition-colors ${
-                      selected ? 'bg-[#141B2B]' : 'hover:bg-[#141B2B]/50'
+                      selected ? 'bg-[#F2F0EB]' : 'hover:bg-[#F2F0EB]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-mono text-slate-400 tabular-nums">{s.requirementId} · {s.domain}</span>
+                      <span className="font-mono text-[#767169] tabular-nums">{s.requirementId} · {s.domain}</span>
                       {locked ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
+                        <span className="inline-flex items-center gap-1 text-[#0F0E0D] font-medium">
                           <CheckCircle2 className="w-3.5 h-3.5" /> Locked
                         </span>
                       ) : s.requiresClientClarification ? (
-                        <span className="inline-flex items-center gap-1 text-amber-400 font-medium">
+                        <span className="inline-flex items-center gap-1 text-[#854D0E] font-medium">
                           <CircleHelp className="w-3.5 h-3.5" /> Client Ask
                         </span>
                       ) : (
-                        <span className="text-slate-400">Open</span>
+                        <span className="text-[#767169]">Open</span>
                       )}
                     </div>
-                    <p className="mt-1 text-sm font-medium text-slate-100">“{s.ambiguousPhrase}”</p>
+                    <p className="mt-1 text-sm font-medium text-[#0F0E0D]">“{s.ambiguousPhrase}”</p>
                   </button>
                 );
               })}
@@ -115,16 +115,16 @@ export function ScenarioSimulatorView({
           {/* Comparison Cards */}
           {activeGroup && (
             <div className="lg:col-span-8 space-y-5">
-              <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5">
+              <div className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-lg p-5">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                   <div>
-                    <p className="text-xs font-mono text-[#22D3EE] tabular-nums">
+                    <p className="text-xs font-mono text-[#0F0E0D] tabular-nums">
                       {activeGroup.id} · Links to {activeGroup.requirementId} · {activeGroup.domain}
                     </p>
-                    <h2 className="mt-1 text-lg font-semibold text-slate-100">
+                    <h2 className="mt-1 text-lg font-semibold text-[#0F0E0D]">
                       Ambiguous Phrase: “{activeGroup.ambiguousPhrase}”
                     </h2>
-                    <p className="mt-1.5 text-xs text-slate-300 leading-relaxed">
+                    <p className="mt-1.5 text-xs text-[#4F4B45] leading-relaxed">
                       {activeGroup.whyAmbiguous}
                     </p>
                   </div>
@@ -135,8 +135,8 @@ export function ScenarioSimulatorView({
                     }
                     className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
                       activeGroup.requiresClientClarification
-                        ? 'border-amber-500/50 text-amber-300 bg-amber-500/10'
-                        : 'border-[#1F293D] text-slate-300 hover:bg-[#141B2B]'
+                        ? 'border-[#CA8A04]/50 text-[#854D0E] bg-[#FDF2E4]'
+                        : 'border-[#E6E2DA] text-[#4F4B45] hover:bg-[#F2F0EB]'
                     }`}
                   >
                     {activeGroup.requiresClientClarification ? 'Flagged for Client' : 'Ask Client'}
@@ -144,9 +144,9 @@ export function ScenarioSimulatorView({
                 </div>
 
                 {linkedReq && (
-                  <div className="mt-4 pt-3 border-t border-[#1F293D] text-xs">
-                    <span className="text-slate-400">Current requirement text: </span>
-                    <span className="text-slate-200">{linkedReq.description}</span>
+                  <div className="mt-4 pt-3 border-t border-[#E6E2DA] text-xs">
+                    <span className="text-[#767169]">Current requirement text: </span>
+                    <span className="text-[#0F0E0D]">{linkedReq.description}</span>
                   </div>
                 )}
               </div>
@@ -158,53 +158,53 @@ export function ScenarioSimulatorView({
                   return (
                     <div
                       key={opt.id}
-                      className={`bg-[#0E131F] border rounded-lg p-5 flex flex-col justify-between transition-colors ${
-                        isChosen ? 'border-emerald-500/70' : 'border-[#1F293D]'
+                      className={`bg-[#FFFFFF] border rounded-lg p-5 flex flex-col justify-between transition-colors ${
+                        isChosen ? 'border-[#0F0E0D]/40' : 'border-[#E6E2DA]'
                       }`}
                     >
                       <div className="space-y-3">
                         <div className="flex items-start justify-between gap-2">
-                          <h3 className="text-sm font-semibold text-slate-100">{opt.label}</h3>
-                          <span className="text-xs text-violet-300 whitespace-nowrap shrink-0">
+                          <h3 className="text-sm font-semibold text-[#0F0E0D]">{opt.label}</h3>
+                          <span className="text-xs text-[#9A3F0B] whitespace-nowrap shrink-0">
                             {opt.complexityImpact} complexity
                           </span>
                         </div>
-                        <p className="text-xs text-slate-300 leading-relaxed">{opt.summary}</p>
+                        <p className="text-xs text-[#4F4B45] leading-relaxed">{opt.summary}</p>
 
-                        <div className="space-y-2 pt-2 border-t border-[#1F293D] text-xs">
+                        <div className="space-y-2 pt-2 border-t border-[#E6E2DA] text-xs">
                           <div>
-                            <p className="text-slate-400 font-medium">Target SLA / Behavior</p>
-                            <p className="text-slate-200 mt-0.5">{opt.performanceTarget}</p>
+                            <p className="text-[#767169] font-medium">Target SLA / Behavior</p>
+                            <p className="text-[#0F0E0D] mt-0.5">{opt.performanceTarget}</p>
                           </div>
                           <div>
-                            <p className="text-slate-400 font-medium">Infrastructure (illustrative estimate)</p>
-                            <p className="text-slate-300 mt-0.5">{opt.infrastructure}</p>
+                            <p className="text-[#767169] font-medium">Infrastructure (illustrative estimate)</p>
+                            <p className="text-[#4F4B45] mt-0.5">{opt.infrastructure}</p>
                           </div>
                           <div>
-                            <p className="text-slate-400 font-medium">Technical Changes</p>
-                            <ul className="list-disc list-inside text-slate-300 mt-0.5 space-y-0.5">
+                            <p className="text-[#767169] font-medium">Technical Changes</p>
+                            <ul className="list-disc list-inside text-[#4F4B45] mt-0.5 space-y-0.5">
                               {opt.technicalChanges.map((tc, idx) => (
                                 <li key={idx}>{tc}</li>
                               ))}
                             </ul>
                           </div>
                           <div>
-                            <p className="text-slate-400 font-medium">Required Testing</p>
-                            <p className="text-slate-300 mt-0.5">{opt.testingRequired}</p>
+                            <p className="text-[#767169] font-medium">Required Testing</p>
+                            <p className="text-[#4F4B45] mt-0.5">{opt.testingRequired}</p>
                           </div>
                           {opt.unverifiedAssumptions.length > 0 && (
                             <div>
-                              <p className="text-amber-400 font-medium">Unverified Assumptions</p>
-                              <p className="text-slate-300 mt-0.5">{opt.unverifiedAssumptions.join(' · ')}</p>
+                              <p className="text-[#854D0E] font-medium">Unverified Assumptions</p>
+                              <p className="text-[#4F4B45] mt-0.5">{opt.unverifiedAssumptions.join(' · ')}</p>
                             </div>
                           )}
                         </div>
                       </div>
 
-                      <div className="mt-5 pt-4 border-t border-[#1F293D] space-y-3">
+                      <div className="mt-5 pt-4 border-t border-[#E6E2DA] space-y-3">
                         <div className="text-xs">
-                          <span className="text-slate-400">Rewritten measurable requirement:</span>
-                          <p className="mt-1 text-slate-100 bg-[#07090F] border border-[#1F293D] rounded p-2.5 leading-relaxed">
+                          <span className="text-[#767169]">Rewritten measurable requirement:</span>
+                          <p className="mt-1 text-[#0F0E0D] bg-[#F7F6F3] border border-[#E6E2DA] rounded p-2.5 leading-relaxed">
                             {opt.rewrittenRequirement}
                           </p>
                         </div>
@@ -213,8 +213,8 @@ export function ScenarioSimulatorView({
                           onClick={() => onSelectOption(activeGroup.id, opt.id)}
                           className={`w-full px-4 py-2 text-xs font-medium rounded-md transition-colors ${
                             isChosen
-                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                              : 'bg-[#22D3EE] text-[#07090F] hover:bg-cyan-300'
+                              ? 'bg-[#F2F0EB] text-[#0F0E0D] border border-[#0F0E0D]/40'
+                              : 'bg-[#0F0E0D] text-white hover:bg-[#232220]'
                           }`}
                         >
                           {isChosen ? 'Selected & Applied to Requirement' : 'Select This Interpretation'}
@@ -226,24 +226,24 @@ export function ScenarioSimulatorView({
               </div>
 
               {/* Decision History Log */}
-              <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5">
-                <h3 className="text-sm font-semibold text-slate-100 mb-3">Decision History</h3>
+              <div className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-lg p-5">
+                <h3 className="text-sm font-semibold text-[#0F0E0D] mb-3">Decision History</h3>
                 {project.decisions.filter((d) => d.entityType === 'scenario').length === 0 ? (
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-[#767169]">
                     No scenario decisions recorded yet. Select an interpretation above to log a baseline update.
                   </p>
                 ) : (
-                  <div className="divide-y divide-[#1F293D] text-xs">
+                  <div className="divide-y divide-[#E6E2DA] text-xs">
                     {project.decisions
                       .filter((d) => d.entityType === 'scenario')
                       .map((d) => (
                         <div key={d.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                           <div>
-                            <span className="font-mono text-slate-400 mr-2">{d.relatedEntityId}</span>
-                            <span className="font-medium text-slate-100">{d.decision}</span>
-                            <p className="text-slate-400 mt-0.5">{d.explanation}</p>
+                            <span className="font-mono text-[#767169] mr-2">{d.relatedEntityId}</span>
+                            <span className="font-medium text-[#0F0E0D]">{d.decision}</span>
+                            <p className="text-[#767169] mt-0.5">{d.explanation}</p>
                           </div>
-                          <span className="font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                          <span className="font-mono text-[11px] text-[#767169] whitespace-nowrap">
                             {new Date(d.createdAt).toLocaleString()}
                           </span>
                         </div>

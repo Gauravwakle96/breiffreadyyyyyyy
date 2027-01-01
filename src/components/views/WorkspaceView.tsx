@@ -173,18 +173,18 @@ export function WorkspaceView({
   return (
     <div className="space-y-6 view-enter">
       <div>
-        <h1 className="text-2xl font-bold text-slate-100">Request & Requirement Workspace</h1>
-        <p className="text-sm text-slate-400 mt-1">
+        <h1 className="text-2xl font-bold text-[#0F0E0D]">Request & Requirement Workspace</h1>
+        <p className="text-sm text-[#767169] mt-1">
           Original client wording is stored verbatim. Run structured extraction, edit classifications, or flag assumptions manually.
         </p>
       </div>
 
       {/* Original Request Ingestion Panel */}
-      <section className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5">
+      <section className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-lg p-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
           <div>
-            <h2 className="text-sm font-semibold text-slate-100">Original Client Request</h2>
-            <p className="text-xs text-slate-400 mt-0.5 font-mono tabular-nums">
+            <h2 className="text-sm font-semibold text-[#0F0E0D]">Original Client Request</h2>
+            <p className="text-xs text-[#767169] mt-0.5 font-mono tabular-nums">
               {draftText.length} / 16,000 chars · Last source: {project.analysisSource}
             </p>
           </div>
@@ -199,7 +199,7 @@ export function WorkspaceView({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-300 border border-[#1F293D] rounded-md hover:bg-[#141B2B] whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#4F4B45] border border-[#E6E2DA] rounded-md hover:bg-[#F2F0EB] whitespace-nowrap"
             >
               <FileUp className="w-3.5 h-3.5" />
               Import .txt/.md
@@ -208,7 +208,7 @@ export function WorkspaceView({
               <button
                 type="button"
                 onClick={() => onUpdateRequestText(draftText)}
-                className="px-3 py-1.5 text-xs font-medium text-[#22D3EE] border border-[#22D3EE]/40 rounded-md hover:bg-[#22D3EE]/10 whitespace-nowrap"
+                className="px-3 py-1.5 text-xs font-medium text-[#0F0E0D] border border-[#0F0E0D] rounded-md hover:bg-[#F2F0EB] whitespace-nowrap"
               >
                 Save Draft Text
               </button>
@@ -222,39 +222,39 @@ export function WorkspaceView({
           rows={5}
           maxLength={16000}
           placeholder="Paste the client's project email, chat note, or brief here..."
-          className="w-full px-3.5 py-3 text-sm bg-[#080B14] border border-[#1E2A42] rounded-xl text-slate-100 placeholder:text-slate-500 leading-relaxed focus:border-sky-400"
+          className="w-full px-3.5 py-3 text-sm bg-[#F7F6F3] border border-[#E6E2DA] rounded-xl text-[#0F0E0D] placeholder:text-[#767169] leading-relaxed focus:border-[#0F0E0D]/50"
         />
 
         {/* Live Clarity Meter */}
         <div className="mt-3 space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="text-slate-400">
+            <span className="text-[#767169]">
               Live Request Clarity:{' '}
               <span
                 className={`font-mono font-semibold tabular-nums ${
-                  liveClarityScore >= 75 ? 'text-emerald-300' : liveClarityScore >= 45 ? 'text-amber-300' : 'text-rose-300'
+                  liveClarityScore >= 75 ? 'text-[#0F0E0D]' : liveClarityScore >= 45 ? 'text-[#854D0E]' : 'text-[#B91C1C]'
                 }`}
               >
                 {liveClarityScore}/100
               </span>
             </span>
-            <span className="text-[11px] text-slate-400">
+            <span className="text-[11px] text-[#767169]">
               {liveVagueTerms.length > 0 ? (
                 <>
-                  Flagged words: <span className="text-amber-300">{liveVagueTerms.slice(0, 5).join(', ')}</span>
+                  Flagged words: <span className="text-[#854D0E]">{liveVagueTerms.slice(0, 5).join(', ')}</span>
                 </>
               ) : (
-                <span className="text-emerald-300">No common vague adjectives detected</span>
+                <span className="text-[#0F0E0D]">No common vague adjectives detected</span>
               )}
               {liveConflicts.length > 0 && (
-                <span className="text-rose-300 ml-2">· {liveConflicts.length} numeric/date conflict</span>
+                <span className="text-[#B91C1C] ml-2">· {liveConflicts.length} numeric/date conflict</span>
               )}
             </span>
           </div>
-          <div className="h-1.5 w-full rounded-full bg-[#080B14] overflow-hidden">
+          <div className="h-1.5 w-full rounded-full bg-[#F7F6F3] overflow-hidden">
             <div
               className={`h-full w-full progress-bar-fill rounded-full ${
-                liveClarityScore >= 75 ? 'bg-emerald-400' : liveClarityScore >= 45 ? 'bg-amber-400' : 'bg-rose-400'
+                liveClarityScore >= 75 ? 'bg-[#0F0E0D]' : liveClarityScore >= 45 ? 'bg-[#DF691B]' : 'bg-[#DC2626]'
               }`}
               style={{ transform: `scaleX(${Math.max(0.05, liveClarityScore / 100)})` }}
             />
@@ -270,7 +270,7 @@ export function WorkspaceView({
                 if (textDirty) onUpdateRequestText(draftText);
                 onRunAnalysis('gemini');
               }}
-              className="btn-spring inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-sky-400 text-slate-950 rounded-lg hover:bg-sky-300 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+              className="btn-spring inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-[#0F0E0D] text-white rounded-lg hover:bg-[#232220] disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
             >
               {isAnalyzing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
               Analyze with Gemini
@@ -282,30 +282,30 @@ export function WorkspaceView({
                 if (textDirty) onUpdateRequestText(draftText);
                 onRunAnalysis('deterministic');
               }}
-              className="btn-spring inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-200 border border-[#1E2A42] rounded-lg hover:bg-[#172035] disabled:opacity-50 whitespace-nowrap"
+              className="btn-spring inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-[#0F0E0D] border border-[#E6E2DA] rounded-lg hover:bg-[#F2F0EB] disabled:opacity-50 whitespace-nowrap"
             >
-              <Wand2 className="w-3.5 h-3.5 text-violet-300" />
+              <Wand2 className="w-3.5 h-3.5 text-[#9A3F0B]" />
               Run Deterministic Demo Analysis
             </button>
             <button
               type="button"
               onClick={handleCopyQuestions}
-              className="btn-spring inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-200 border border-[#1E2A42] bg-[#080B14] rounded-lg hover:border-sky-400/50 whitespace-nowrap"
+              className="btn-spring inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F0E0D] border border-[#E6E2DA] bg-[#F7F6F3] rounded-lg hover:border-[#0F0E0D]/50 whitespace-nowrap"
             >
               {copiedQuestions ? (
                 <>
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300 check-pop" />
-                  <span className="text-emerald-200">Questions Copied!</span>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#0F0E0D] check-pop" />
+                  <span className="text-[#232220]">Questions Copied!</span>
                 </>
               ) : (
                 <>
-                  <ClipboardCopy className="w-3.5 h-3.5 text-sky-300" />
+                  <ClipboardCopy className="w-3.5 h-3.5 text-[#0F0E0D]" />
                   Copy Questions for Client
                 </>
               )}
             </button>
           </div>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-[#767169]">
             {!aiConsentGranted
               ? 'External AI consent is disabled in Settings.'
               : geminiConfigured
@@ -316,9 +316,9 @@ export function WorkspaceView({
       </section>
 
       {/* Extracted Requirements Table */}
-      <section className="bg-[#0E131F] border border-[#1F293D] rounded-lg overflow-hidden">
-        <div className="p-4 border-b border-[#1F293D] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1 p-1 bg-[#07090F] border border-[#1F293D] rounded-md">
+      <section className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-lg overflow-hidden">
+        <div className="p-4 border-b border-[#E6E2DA] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-[#F7F6F3] border border-[#E6E2DA] rounded-md">
             {(['All', ...STATUS_OPTIONS] as const).map((st) => (
               <button
                 key={st}
@@ -326,8 +326,8 @@ export function WorkspaceView({
                 onClick={() => setStatusFilter(st)}
                 className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   statusFilter === st
-                    ? 'bg-[#141B2B] text-slate-100'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[#F2F0EB] text-[#0F0E0D]'
+                    : 'text-[#767169] hover:text-[#0F0E0D]'
                 }`}
               >
                 {st}
@@ -337,18 +337,18 @@ export function WorkspaceView({
 
           <div className="flex items-center gap-2">
             <div className="relative flex-1 sm:w-56">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-[#767169] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Filter requirements..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#07090F] border border-[#1F293D] rounded-md text-slate-100 placeholder:text-slate-500"
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#F7F6F3] border border-[#E6E2DA] rounded-md text-[#0F0E0D] placeholder:text-[#767169]"
               />
             </div>
             <button
               type="button"
               onClick={() => setShowAddForm((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 border border-[#1F293D] rounded-md hover:bg-[#141B2B] whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F0E0D] border border-[#E6E2DA] rounded-md hover:bg-[#F2F0EB] whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
               Add Item
@@ -357,17 +357,17 @@ export function WorkspaceView({
         </div>
 
         {showAddForm && (
-          <form onSubmit={handleSaveNewReq} className="p-4 border-b border-[#1F293D] bg-[#07090F]/70 grid grid-cols-1 md:grid-cols-12 gap-3">
+          <form onSubmit={handleSaveNewReq} className="p-4 border-b border-[#E6E2DA] bg-[#F7F6F3] grid grid-cols-1 md:grid-cols-12 gap-3">
             <input
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
               placeholder="Requirement title *"
-              className="md:col-span-4 px-3 py-1.5 text-xs bg-[#0E131F] border border-[#1F293D] rounded-md text-slate-100"
+              className="md:col-span-4 px-3 py-1.5 text-xs bg-[#FFFFFF] border border-[#E6E2DA] rounded-md text-[#0F0E0D]"
             />
             <select
               value={newCat}
               onChange={(e) => setNewCat(e.target.value as RequirementCategory)}
-              className="md:col-span-2 px-2 py-1.5 text-xs bg-[#0E131F] border border-[#1F293D] rounded-md text-slate-100"
+              className="md:col-span-2 px-2 py-1.5 text-xs bg-[#FFFFFF] border border-[#E6E2DA] rounded-md text-[#0F0E0D]"
             >
               {CATEGORY_OPTIONS.map((c) => (
                 <option key={c} value={c}>{c}</option>
@@ -376,7 +376,7 @@ export function WorkspaceView({
             <select
               value={newStatus}
               onChange={(e) => setNewStatus(e.target.value as RequirementStatus)}
-              className="md:col-span-2 px-2 py-1.5 text-xs bg-[#0E131F] border border-[#1F293D] rounded-md text-slate-100"
+              className="md:col-span-2 px-2 py-1.5 text-xs bg-[#FFFFFF] border border-[#E6E2DA] rounded-md text-[#0F0E0D]"
             >
               {STATUS_OPTIONS.map((s) => (
                 <option key={s} value={s}>{s}</option>
@@ -386,25 +386,25 @@ export function WorkspaceView({
               value={newQuote}
               onChange={(e) => setNewQuote(e.target.value)}
               placeholder="Exact quote from request (optional)"
-              className="md:col-span-4 px-3 py-1.5 text-xs bg-[#0E131F] border border-[#1F293D] rounded-md text-slate-100"
+              className="md:col-span-4 px-3 py-1.5 text-xs bg-[#FFFFFF] border border-[#E6E2DA] rounded-md text-[#0F0E0D]"
             />
             <input
               value={newDesc}
               onChange={(e) => setNewDesc(e.target.value)}
               placeholder="Detailed description"
-              className="md:col-span-9 px-3 py-1.5 text-xs bg-[#0E131F] border border-[#1F293D] rounded-md text-slate-100"
+              className="md:col-span-9 px-3 py-1.5 text-xs bg-[#FFFFFF] border border-[#E6E2DA] rounded-md text-[#0F0E0D]"
             />
             <div className="md:col-span-3 flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowAddForm(false)}
-                className="px-3 py-1.5 text-xs text-slate-400 hover:text-slate-200"
+                className="px-3 py-1.5 text-xs text-[#767169] hover:text-[#0F0E0D]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-3 py-1.5 text-xs font-medium bg-[#22D3EE] text-[#07090F] rounded-md hover:bg-cyan-300"
+                className="px-3 py-1.5 text-xs font-medium bg-[#0F0E0D] text-white rounded-md hover:bg-[#232220]"
               >
                 Save Requirement
               </button>
@@ -412,9 +412,9 @@ export function WorkspaceView({
           </form>
         )}
 
-        <div className="divide-y divide-[#1F293D]">
+        <div className="divide-y divide-[#E6E2DA]">
           {filteredReqs.length === 0 ? (
-            <div className="p-10 text-center text-sm text-slate-400">
+            <div className="p-10 text-center text-sm text-[#767169]">
               No requirements match the current filter.
             </div>
           ) : (
@@ -423,21 +423,21 @@ export function WorkspaceView({
               const isDup = duplicateIds.has(r.id);
               const quotePreview = verifyQuoteInSource(project.originalRequest, r.evidenceQuote);
               return (
-                <div key={r.id} className="p-4 hover:bg-[#141B2B]/50 transition-colors">
+                <div key={r.id} className="p-4 hover:bg-[#F2F0EB] transition-colors">
                   <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
                     <div className="space-y-1.5 flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
-                        <span className="font-mono text-slate-400 tabular-nums">{r.id}</span>
-                        <span className="text-slate-600">·</span>
+                        <span className="font-mono text-[#767169] tabular-nums">{r.id}</span>
+                        <span className="text-[#94A396]">·</span>
                         <StatusText status={r.status} />
-                        <span className="text-slate-600">·</span>
-                        <span className="text-slate-400 capitalize">{r.category}</span>
-                        <span className="text-slate-600">·</span>
+                        <span className="text-[#94A396]">·</span>
+                        <span className="text-[#767169] capitalize">{r.category}</span>
+                        <span className="text-[#94A396]">·</span>
                         <VerificationText state={r.verificationState} />
                         {isDup && (
                           <>
-                            <span className="text-slate-600">·</span>
-                            <span className="text-amber-400 font-medium">Possible duplicate</span>
+                            <span className="text-[#94A396]">·</span>
+                            <span className="text-[#854D0E] font-medium">Possible duplicate</span>
                           </>
                         )}
                       </div>
@@ -447,13 +447,13 @@ export function WorkspaceView({
                           <input
                             value={r.title}
                             onChange={(e) => onUpdateRequirement(r.id, { title: e.target.value })}
-                            className="w-full px-3 py-1.5 text-sm bg-[#07090F] border border-[#2E3D59] rounded-md text-slate-100"
+                            className="w-full px-3 py-1.5 text-sm bg-[#F7F6F3] border border-[#D4CEC4] rounded-md text-[#0F0E0D]"
                           />
                           <textarea
                             value={r.description}
                             rows={2}
                             onChange={(e) => onUpdateRequirement(r.id, { description: e.target.value })}
-                            className="w-full px-3 py-1.5 text-xs bg-[#07090F] border border-[#2E3D59] rounded-md text-slate-200"
+                            className="w-full px-3 py-1.5 text-xs bg-[#F7F6F3] border border-[#D4CEC4] rounded-md text-[#0F0E0D]"
                           />
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                             <select
@@ -461,7 +461,7 @@ export function WorkspaceView({
                               onChange={(e) =>
                                 onUpdateRequirement(r.id, { status: e.target.value as RequirementStatus })
                               }
-                              className="px-2 py-1.5 text-xs bg-[#07090F] border border-[#2E3D59] rounded-md text-slate-100"
+                              className="px-2 py-1.5 text-xs bg-[#F7F6F3] border border-[#D4CEC4] rounded-md text-[#0F0E0D]"
                             >
                               {STATUS_OPTIONS.map((s) => (
                                 <option key={s} value={s}>{s}</option>
@@ -471,29 +471,29 @@ export function WorkspaceView({
                               value={r.evidenceQuote}
                               onChange={(e) => onUpdateRequirement(r.id, { evidenceQuote: e.target.value })}
                               placeholder="Source quote"
-                              className="sm:col-span-2 px-3 py-1.5 text-xs bg-[#07090F] border border-[#2E3D59] rounded-md text-slate-200"
+                              className="sm:col-span-2 px-3 py-1.5 text-xs bg-[#F7F6F3] border border-[#D4CEC4] rounded-md text-[#0F0E0D]"
                             />
                           </div>
-                          <p className="text-[11px] text-slate-400">Live quote check: {quotePreview.explanation}</p>
+                          <p className="text-[11px] text-[#767169]">Live quote check: {quotePreview.explanation}</p>
                         </div>
                       ) : (
                         <>
-                          <h3 className="text-sm font-semibold text-slate-100">{r.title}</h3>
-                          <p className="text-xs text-slate-300 leading-relaxed">{r.description}</p>
+                          <h3 className="text-sm font-semibold text-[#0F0E0D]">{r.title}</h3>
+                          <p className="text-xs text-[#4F4B45] leading-relaxed">{r.description}</p>
                           {r.evidenceQuote && (
-                            <p className="text-xs text-slate-400 italic">
+                            <p className="text-xs text-[#767169] italic">
                               “{r.evidenceQuote}”
                               {r.sourceStart !== null && (
-                                <span className="not-italic font-mono text-[11px] text-slate-500 ml-2 tabular-nums">
+                                <span className="not-italic font-mono text-[11px] text-[#767169] ml-2 tabular-nums">
                                   chars {r.sourceStart}–{r.sourceEnd}
                                 </span>
                               )}
                             </p>
                           )}
-                          <p className="text-xs text-slate-400">
+                          <p className="text-xs text-[#767169]">
                             {r.statusReason}
                             {r.vagueTerms.length > 0 && (
-                              <span className="text-amber-300 ml-1">
+                              <span className="text-[#854D0E] ml-1">
                                 (Vague: {r.vagueTerms.join(', ')})
                               </span>
                             )}
@@ -506,14 +506,14 @@ export function WorkspaceView({
                       <button
                         type="button"
                         onClick={() => setEditingId(isEditing ? null : r.id)}
-                        className="px-2.5 py-1 text-xs font-medium text-slate-300 border border-[#1F293D] rounded hover:bg-[#141B2B] whitespace-nowrap"
+                        className="px-2.5 py-1 text-xs font-medium text-[#4F4B45] border border-[#E6E2DA] rounded hover:bg-[#F2F0EB] whitespace-nowrap"
                       >
                         {isEditing ? 'Done' : 'Edit'}
                       </button>
                       <button
                         type="button"
                         onClick={() => onDeleteRequirement(r.id)}
-                        className="p-1.5 text-slate-400 hover:text-red-400 rounded"
+                        className="p-1.5 text-[#767169] hover:text-[#B91C1C] rounded"
                         aria-label={`Delete ${r.id}`}
                       >
                         <Trash2 className="w-3.5 h-3.5" />

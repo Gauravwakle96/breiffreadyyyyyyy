@@ -1,17 +1,34 @@
-import React, { useState } from 'react';
-import { Download, Printer, RotateCcw, Trash2 } from 'lucide-react';
-import type { Project } from '../../types/buildsignal';
-import type { AppSettings } from '../../services/storage';
-import type { ServerHealth } from '../../services/api';
+import React, { useEffect, useState } from 'react';
+import {
+  Activity,
+  Download,
+  FileJson,
+  FileSpreadsheet,
+  FileText,
+  Printer,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+import type { AiUsageSnapshot, Project } from '../../types/buildsignal';
+import {
+  calculateProofChainCoverage,
+  calculateReadiness,
+  computeReleaseReadiness,
+} from '../../engine/deterministic';
 import {
   buildBlueprintMarkdown,
-  buildCriteriaCsv,
   buildProjectJson,
   buildRequirementsCsv,
-  slugifyFilename,
   triggerFileDownload,
 } from '../../engine/exports';
-import { calculateProofChainCoverage, calculateReadiness, computeReleaseReadiness } from '../../engine/deterministic';
+import {
+  apiFetchAiUsage,
+  apiUpdateAiConfig,
+  type ServerHealth,
+} from '../../services/api';
+import type { AppSettings } from '../../services/storage';
 import { ConfirmDialog } from '../shared/UiPrimitives';
 
 export function ExportsView({
@@ -24,195 +41,141 @@ export function ExportsView({
   const readiness = calculateReadiness(project);
   const proofCoverage = calculateProofChainCoverage(project);
   const releaseReport = computeReleaseReadiness(project);
-  const slug = slugifyFilename(project.name);
-
-  function handlePdfPrint() {
-    onNotify('Opening printable PDF specification view.', 'info');
-    setTimeout(() => window.print(), 120);
-  }
+  const safeSlug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'project';
 
   return (
     <div className="space-y-6 view-enter">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-100">Export Center</h1>
-        <p className="text-sm text-slate-400 mt-1">
-          Every export is generated live from <span className="text-slate-200">{project.name}</span> (v{project.currentVersion}). No placeholder downloads.
+      <div className="no-print">
+        <p className="text-xs font-semibold uppercase tracking-wide text-[#0F0E0D]">Export &amp; Hand-Off</p>
+        <h1 className="text-2xl sm:text-3xl font-bold text-[#0F0E0D] mt-1">Exports &amp; Release Proof</h1>
+        <p className="text-sm text-[#4F4B45] mt-1">
+          Generate live downloads directly from your project’s verified requirements, criteria, ProofChain status, and versions.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 no-print">
-        <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 flex flex-col justify-between">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-100">Printable Specification (PDF)</h2>
-            <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">
-              Clean A4 print layout containing metadata, original client quote, verified requirements, criteria, and readiness score.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={handlePdfPrint}
-            className="mt-5 inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium bg-[#22D3EE] text-[#07090F] rounded-md hover:bg-cyan-300"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            Save / Print PDF
-          </button>
-        </div>
+      {/* Export Action Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 no-print">
+        <button
+          type="button"
+          onClick={() => {
+            triggerFileDownload(buildRequirementsCsv(project), `${safeSlug}-requirements.csv`, 'text/csv;charset=utf-8');
+            onNotify('Exported CSV with spreadsheet formula-injection protection.', 'success');
+          }}
+          className="card-lift bg-[#FFFFFF] border border-[#E6E2DA] rounded-2xl p-5 text-left"
+        >
+          <FileSpreadsheet className="w-5 h-5 text-[#0F0E0D]" />
+          <p className="mt-3 text-sm font-bold text-[#0F0E0D]">CSV Spreadsheet</p>
+          <p className="mt-1 text-xs text-[#4F4B45]">Requirements table with quotes, status &amp; verification offsets.</p>
+          <span className="mt-4 inline-flex items-center gap-1 text-xs font-bold text-[#0F0E0D]">
+            <Download className="w-3.5 h-3.5" /> Download CSV
+          </span>
+        </button>
 
-        <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 flex flex-col justify-between">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-100">Requirements List (CSV)</h2>
-            <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">
-              Includes IDs, classification, quote verification status, character offsets, vague terms, and client approval state.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              triggerFileDownload(buildRequirementsCsv(project), `${slug}-requirements.csv`, 'text/csv;charset=utf-8');
-              onNotify(`Downloaded ${slug}-requirements.csv`, 'success');
-            }}
-            className="mt-5 inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-slate-100 border border-[#1F293D] rounded-md hover:bg-[#141B2B]"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Download CSV
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            triggerFileDownload(buildBlueprintMarkdown(project), `${safeSlug}-blueprint.md`, 'text/markdown;charset=utf-8');
+            onNotify('Exported Markdown project specification.', 'success');
+          }}
+          className="card-lift bg-[#FFFFFF] border border-[#E6E2DA] rounded-2xl p-5 text-left"
+        >
+          <FileText className="w-5 h-5 text-[#CA8A04]" />
+          <p className="mt-3 text-sm font-bold text-[#0F0E0D]">Markdown Spec</p>
+          <p className="mt-1 text-xs text-[#4F4B45]">Portable brief, criteria, risks, ProofChain &amp; blueprint.</p>
+          <span className="mt-4 inline-flex items-center gap-1 text-xs font-bold text-[#9A3F0B]">
+            <Download className="w-3.5 h-3.5" /> Download .md
+          </span>
+        </button>
 
-        <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 flex flex-col justify-between">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-100">Acceptance Criteria (CSV)</h2>
-            <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">
-              Given/When/Then rows paired with deterministic testability scores, missing threshold reasons, and execution status.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              triggerFileDownload(buildCriteriaCsv(project), `${slug}-criteria.csv`, 'text/csv;charset=utf-8');
-              onNotify(`Downloaded ${slug}-criteria.csv`, 'success');
-            }}
-            className="mt-5 inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-slate-100 border border-[#1F293D] rounded-md hover:bg-[#141B2B]"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Download CSV
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            triggerFileDownload(buildProjectJson(project), `${safeSlug}-buildsignal.json`, 'application/json;charset=utf-8');
+            onNotify('Exported complete JSON project archive.', 'success');
+          }}
+          className="card-lift bg-[#FFFFFF] border border-[#E6E2DA] rounded-2xl p-5 text-left"
+        >
+          <FileJson className="w-5 h-5 text-[#0F0E0D]" />
+          <p className="mt-3 text-sm font-bold text-[#0F0E0D]">JSON Archive</p>
+          <p className="mt-1 text-xs text-[#4F4B45]">Full lossless snapshot including versions &amp; uploaded doc metadata.</p>
+          <span className="mt-4 inline-flex items-center gap-1 text-xs font-bold text-[#0F0E0D]">
+            <Download className="w-3.5 h-3.5" /> Download .json
+          </span>
+        </button>
 
-        <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 flex flex-col justify-between">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-100">Project Blueprint (Markdown)</h2>
-            <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">
-              GitHub-ready specification document with verbatim request quote block, scope breakdown, and open questions.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              triggerFileDownload(buildBlueprintMarkdown(project), `${slug}-blueprint.md`, 'text/markdown;charset=utf-8');
-              onNotify(`Downloaded ${slug}-blueprint.md`, 'success');
-            }}
-            className="mt-5 inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-slate-100 border border-[#1F293D] rounded-md hover:bg-[#141B2B]"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Download Markdown
-          </button>
-        </div>
-
-        <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 flex flex-col justify-between">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-100">Full Project Snapshot (JSON)</h2>
-            <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">
-              Complete portable export including all requirements, scenarios, criteria, risks, dependencies, and version history.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              triggerFileDownload(buildProjectJson(project), `${slug}-v${project.currentVersion}.json`, 'application/json');
-              onNotify(`Downloaded ${slug}-v${project.currentVersion}.json`, 'success');
-            }}
-            className="mt-5 inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-slate-100 border border-[#1F293D] rounded-md hover:bg-[#141B2B]"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Download JSON
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => window.print()}
+          className="card-lift bg-[#FDF2E4]/85 border border-[#F0CAA1] rounded-2xl p-5 text-left"
+        >
+          <Printer className="w-5 h-5 text-[#9A3F0B]" />
+          <p className="mt-3 text-sm font-bold text-[#0F0E0D]">Printable PDF</p>
+          <p className="mt-1 text-xs text-[#4F4B45]">Opens clean print layout formatted for A4 Save-as-PDF.</p>
+          <span className="mt-4 inline-flex items-center gap-1 text-xs font-bold text-[#9A3F0B]">
+            <Printer className="w-3.5 h-3.5" /> Print / Save PDF
+          </span>
+        </button>
       </div>
 
-      {/* Live Printable Report Preview (always prints cleanly on window.print()) */}
-      <section className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-6 print-surface space-y-4">
-        <div className="border-b border-[#1F293D] pb-3 flex flex-wrap items-center justify-between gap-2">
+      {/* Live Print Preview Report */}
+      <section className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-2xl p-6 space-y-6 print-surface">
+        <div className="border-b border-[#E6E2DA] pb-4 flex flex-col sm:flex-row sm:items-end justify-between gap-2">
           <div>
-            <h2 className="text-lg font-bold text-slate-100">{project.name} — Delivery Specification</h2>
-            <p className="text-xs text-slate-400">
-              {project.category} · Version v{project.currentVersion} · Source: {project.analysisSource} · Readiness {readiness.overallScore}/100
+            <p className="font-mono text-xs font-bold text-[#0F0E0D]">BuildSignal Specification &amp; Proof Report</p>
+            <h2 className="text-xl font-bold text-[#0F0E0D] mt-1">{project.name}</h2>
+            <p className="text-xs text-[#767169] mt-0.5">
+              Client: {project.clientName} · {project.domainIntel?.domain || project.category} · Version v{project.currentVersion}
             </p>
           </div>
-          <span className="text-xs font-mono text-slate-400">{project.isDemo ? 'Demo Project' : 'User Project'}</span>
+          <div className="text-left sm:text-right font-mono text-xs tabular-nums">
+            <p className="font-bold text-[#0F0E0D]">Readiness {readiness.overallScore}/100</p>
+            <p className="text-[#4F4B45]">{releaseReport.label} · {releaseReport.score}/100</p>
+          </div>
         </div>
 
         <div>
-          <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-1">Original Client Request</h3>
-          <p className="text-xs text-slate-200 leading-relaxed whitespace-pre-wrap">{project.originalRequest}</p>
-        </div>
-
-        <div>
-          <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-2">
-            Requirements ({project.requirements.length})
+          <h3 className="text-xs font-bold text-[#0F0E0D] uppercase tracking-wide mb-2">
+            Requirements Summary ({project.requirements.length})
           </h3>
           <div className="space-y-1.5 text-xs">
             {project.requirements.map((r) => (
-              <div key={r.id} className="border-b border-[#1F293D]/60 pb-1.5">
-                <span className="font-mono text-slate-400 mr-2">{r.id}</span>
-                <strong className="text-slate-100">{r.title}</strong>
-                <span className="text-slate-400 ml-2">[{r.status} · {r.verificationState}]</span>
+              <div key={r.id} className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 border-b border-[#E6E2DA]/80 pb-1.5">
+                <span className="text-[#0F0E0D]">
+                  <span className="font-mono text-[#767169] mr-2">{r.id}</span>
+                  {r.title}
+                </span>
+                <span className="font-mono text-[11px] text-[#4F4B45] whitespace-nowrap">
+                  {r.status} · {r.verificationState}
+                </span>
               </div>
             ))}
           </div>
         </div>
 
         <div>
-          <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-2">
+          <h3 className="text-xs font-bold text-[#0F0E0D] uppercase tracking-wide mb-2">
             Release Proof Report ({releaseReport.label} · {releaseReport.score}/100)
           </h3>
-          <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-xs border-b border-[#1F293D]/60 pb-3">
-            <div>
-              <p className="text-slate-400">Active Reqs</p>
-              <p className="font-mono font-semibold text-slate-100 tabular-nums">{proofCoverage.totalRequirements}</p>
-            </div>
-            <div>
-              <p className="text-slate-400">With Criteria</p>
-              <p className="font-mono font-semibold text-slate-100 tabular-nums">{proofCoverage.withCriteria}</p>
-            </div>
-            <div>
-              <p className="text-slate-400">With Tasks</p>
-              <p className="font-mono font-semibold text-slate-100 tabular-nums">{proofCoverage.withTasks}</p>
-            </div>
-            <div>
-              <p className="text-slate-400">Fully Verified</p>
-              <p className="font-mono font-semibold text-emerald-300 tabular-nums">{proofCoverage.fullyVerified}</p>
-            </div>
-            <div>
-              <p className="text-slate-400">Failed Tests</p>
-              <p className="font-mono font-semibold text-rose-300 tabular-nums">{releaseReport.failedTestsCount}</p>
-            </div>
-            <div>
-              <p className="text-slate-400">Outdated Nodes</p>
-              <p className="font-mono font-semibold text-amber-300 tabular-nums">{releaseReport.outdatedItemsCount}</p>
-            </div>
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-xs bg-[#F7F6F3] border border-[#E6E2DA] rounded-xl p-4">
+            <MetricBox label="Active Reqs" value={proofCoverage.totalRequirements} />
+            <MetricBox label="With Criteria" value={proofCoverage.withCriteria} />
+            <MetricBox label="With Tasks" value={proofCoverage.withTasks} />
+            <MetricBox label="Fully Verified" value={proofCoverage.fullyVerified} accent="text-[#0F0E0D]" />
+            <MetricBox label="Failed Tests" value={releaseReport.failedTestsCount} accent="text-[#B91C1C]" />
+            <MetricBox label="Outdated" value={releaseReport.outdatedItemsCount} accent="text-[#9A3F0B]" />
           </div>
         </div>
 
         <div>
-          <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-2">
+          <h3 className="text-xs font-bold text-[#0F0E0D] uppercase tracking-wide mb-2">
             Acceptance Criteria ({project.acceptanceCriteria.length})
           </h3>
           <div className="space-y-1.5 text-xs">
             {project.acceptanceCriteria.map((c) => (
-              <div key={c.id} className="border-b border-[#1F293D]/60 pb-1.5">
-                <span className="font-mono text-slate-400 mr-2">{c.id} → {c.requirementId}</span>
-                <span className="text-slate-200">{c.then}</span>
-                <span className="text-slate-400 ml-2">[{c.testability.status} · {c.executionStatus}]</span>
+              <div key={c.id} className="border-b border-[#E6E2DA]/80 pb-1.5">
+                <span className="font-mono text-[#767169] mr-2">{c.id} → {c.requirementId}</span>
+                <span className="text-[#0F0E0D]">{c.then}</span>
+                <span className="text-[#767169] ml-2">[{c.testability.status} · {c.executionStatus}]</span>
               </div>
             ))}
           </div>
@@ -222,106 +185,246 @@ export function ExportsView({
   );
 }
 
+function MetricBox({ label, value, accent = 'text-[#0F0E0D]' }: { label: string; value: number; accent?: string }) {
+  return (
+    <div>
+      <p className="text-[#767169] text-[11px]">{label}</p>
+      <p className={`font-mono text-base font-bold tabular-nums mt-0.5 ${accent}`}>{value}</p>
+    </div>
+  );
+}
+
 export function SettingsView({
   settings,
   health,
+  authToken,
+  isSignedIn,
   onUpdateSettings,
   onResetDemos,
   onClearData,
+  onNotify,
 }: {
   settings: AppSettings;
   health: ServerHealth;
+  authToken: string | null;
+  isSignedIn: boolean;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onResetDemos: () => void;
   onClearData: () => void;
+  onNotify: (text: string, tone?: 'info' | 'success' | 'error') => void;
 }) {
   const [confirmReset, setConfirmReset] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [usage, setUsage] = useState<AiUsageSnapshot | null>(null);
+  const [capDraft, setCapDraft] = useState(120);
+  const [loadingUsage, setLoadingUsage] = useState(false);
+
+  const loadUsage = async () => {
+    setLoadingUsage(true);
+    try {
+      const snap = await apiFetchAiUsage();
+      setUsage(snap);
+      setCapDraft(snap.usageLimitPerHour);
+    } catch {
+      // Offline / unreachable
+    } finally {
+      setLoadingUsage(false);
+    }
+  };
+
+  useEffect(() => {
+    loadUsage();
+  }, []);
+
+  const handleUpdateModel = async (activeModel: 'gemini-helium' | 'gemini-3.5-flash-lite') => {
+    try {
+      const next = await apiUpdateAiConfig({ activeModel }, authToken);
+      setUsage(next);
+      onNotify(`Switched active Gemini model to ${activeModel}.`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Sign in to change server AI config.', 'error');
+    }
+  };
+
+  const handleSaveCap = async () => {
+    try {
+      const next = await apiUpdateAiConfig({ usageLimitPerHour: Math.max(10, Math.min(500, capDraft)) }, authToken);
+      setUsage(next);
+      onNotify(`Updated hourly AI cap to ${next.usageLimitPerHour} req/hr.`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Sign in to change server AI config.', 'error');
+    }
+  };
 
   return (
     <div className="space-y-6 view-enter max-w-4xl">
       <div>
-        <h1 className="text-2xl font-bold text-slate-100">Settings & Disclosures</h1>
-        <p className="text-sm text-slate-400 mt-1">
-          Inspect server AI status, manage privacy consent, and reset local browser persistence.
+        <p className="text-xs font-semibold uppercase tracking-wide text-[#0F0E0D]">Operations &amp; Governance</p>
+        <h1 className="text-2xl sm:text-3xl font-bold text-[#0F0E0D] mt-1">Settings &amp; Gemini Usage</h1>
+        <p className="text-sm text-[#4F4B45] mt-1">
+          Inspect live server AI usage, switch allowed models, manage privacy consent, and control demo vs customer data.
         </p>
       </div>
 
-      {/* Server AI Status (no API key input UI) */}
-      <section className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 space-y-3">
-        <h2 className="text-sm font-semibold text-slate-100">AI Integration Status</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs pt-2 border-t border-[#1F293D]">
-          <div>
-            <p className="text-slate-400">Express Proxy Server</p>
-            <p className={`mt-1 font-medium ${health.ok ? 'text-emerald-400' : 'text-amber-400'}`}>
-              {health.ok ? 'Reachable' : 'Offline / unreachable'}
+      {/* Live Gemini Status & Usage Management (NO API key inputs!) */}
+      <section className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-2xl p-6 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Activity className="w-4 h-4 text-[#0F0E0D]" />
+            <h2 className="text-sm font-bold text-[#0F0E0D]">Server-Side Gemini Status &amp; Usage</h2>
+          </div>
+          <button
+            type="button"
+            onClick={loadUsage}
+            className="btn-spring inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold bg-[#F7F6F3] border border-[#E6E2DA] text-[#4F4B45] rounded-lg hover:bg-[#F2F0EB]"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingUsage ? 'animate-spin' : ''}`} /> Refresh
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="bg-[#F2F0EB] border border-[#D4CEC4] rounded-xl p-3">
+            <p className="text-[#4F4B45]">Server Proxy</p>
+            <p className="font-bold text-[#0F0E0D] mt-0.5">{health.ok ? 'Online' : 'Offline'}</p>
+          </div>
+          <div className="bg-[#F2F0EB] border border-[#D4CEC4] rounded-xl p-3">
+            <p className="text-[#4F4B45]">API Key</p>
+            <p className="font-bold text-[#0F0E0D] mt-0.5">{health.geminiConfigured ? 'Configured (Server)' : 'Not Configured'}</p>
+          </div>
+          <div className="bg-[#F7F6F3] border border-[#E6E2DA] rounded-xl p-3">
+            <p className="text-[#767169]">Requests (1h / Total)</p>
+            <p className="font-mono font-bold text-[#0F0E0D] mt-0.5 tabular-nums">
+              {usage ? `${usage.requestsLastHour} / ${usage.totalRequests}` : '—'}
             </p>
           </div>
-          <div>
-            <p className="text-slate-400">Server-Side Gemini Key</p>
-            <p className={`mt-1 font-medium ${health.geminiConfigured ? 'text-emerald-400' : 'text-amber-400'}`}>
-              {health.geminiConfigured ? 'Configured in server environment' : 'Not configured (Demo Mode ready)'}
+          <div className="bg-[#FDF2E4]/80 border border-[#F0CAA1] rounded-xl p-3">
+            <p className="text-[#9A3F0B]">Est. Tokens (Live)</p>
+            <p className="font-mono font-bold text-[#9A3F0B] mt-0.5 tabular-nums">
+              {usage ? usage.estimatedTotalTokens.toLocaleString() : '—'}
             </p>
-          </div>
-          <div>
-            <p className="text-slate-400">Active Model</p>
-            <p className="mt-1 font-mono text-slate-200">{health.model}</p>
           </div>
         </div>
-        <p className="text-xs text-slate-400 pt-2">
-          Gemini API calls execute exclusively on the Express backend with <span className="font-mono">store: false</span> and strict Zod schema validation. Credentials are never exposed to browser JavaScript or shared review links.
+
+        {/* Model Selector & Hourly Cap (Protected by auth!) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-[#E6E2DA]">
+          <div>
+            <label className="block text-xs font-semibold text-[#0F0E0D] mb-1.5">Active Gemini Model</label>
+            <div className="flex gap-2">
+              {(['gemini-3.5-flash-lite', 'gemini-helium'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  disabled={!isSignedIn}
+                  onClick={() => handleUpdateModel(m)}
+                  className={`btn-spring flex-1 px-3 py-2 text-xs font-mono font-semibold rounded-xl border disabled:opacity-55 ${
+                    (usage?.activeModel || health.model) === m
+                      ? 'bg-[#0F0E0D] text-white border-[#0F0E0D]'
+                      : 'bg-[#F7F6F3] text-[#0F0E0D] border-[#E6E2DA] hover:bg-[#F2F0EB]'
+                  }`}
+                >
+                  {m === 'gemini-3.5-flash-lite' ? 'flash-lite (Fast)' : 'helium (Deep)'}
+                </button>
+              ))}
+            </div>
+            {!isSignedIn && (
+              <p className="text-[11px] text-[#767169] mt-1">Sign in via Account to change server model settings.</p>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#0F0E0D] mb-1.5">Hourly Request Cap (10–500)</label>
+            <div className="flex gap-2">
+              <input
+                type="number"
+                min={10}
+                max={500}
+                value={capDraft}
+                disabled={!isSignedIn}
+                onChange={(e) => setCapDraft(Number(e.target.value))}
+                className="flex-1 px-3 py-2 text-xs font-mono bg-[#F7F6F3] border border-[#E6E2DA] rounded-xl text-[#0F0E0D] disabled:opacity-60"
+              />
+              <button
+                type="button"
+                disabled={!isSignedIn}
+                onClick={handleSaveCap}
+                className="btn-spring px-4 py-2 text-xs font-bold bg-[#FDF2E4] border border-[#F0CAA1] text-[#9A3F0B] rounded-xl hover:bg-[#FEF08A] disabled:opacity-50"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {usage && usage.recentErrors.length > 0 && (
+          <div className="pt-3 border-t border-[#E6E2DA] space-y-1.5">
+            <p className="text-xs font-bold text-[#0F0E0D]">Recent Safe AI Error Log (secrets redacted)</p>
+            <div className="space-y-1 max-h-36 overflow-y-auto">
+              {usage.recentErrors.map((err, i) => (
+                <div key={i} className="text-[11px] font-mono bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] rounded-lg px-2.5 py-1.5">
+                  [{err.code}] {err.endpoint}: {err.message}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <p className="text-xs text-[#767169]">
+          API calls execute strictly on the server with <span className="font-mono">store: false</span> and Zod validation. Keys are never shown or requested in the UI.
         </p>
       </section>
 
       {/* Privacy & Mode Controls */}
-      <section className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 space-y-4">
-        <h2 className="text-sm font-semibold text-slate-100">Privacy & Execution Preferences</h2>
+      <section className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-2xl p-6 space-y-4">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="w-4 h-4 text-[#0F0E0D]" />
+          <h2 className="text-sm font-bold text-[#0F0E0D]">Privacy &amp; Execution Preferences</h2>
+        </div>
         <label className="flex items-start justify-between gap-4 cursor-pointer">
           <div>
-            <p className="text-xs font-medium text-slate-100">Consent to Send Request Text to Server Gemini API</p>
-            <p className="text-xs text-slate-400 mt-0.5">
-              When disabled, BuildSignal blocks external AI calls and uses deterministic local rules only.
+            <p className="text-xs font-semibold text-[#0F0E0D]">Consent to Send Project Context to Server Gemini API</p>
+            <p className="text-xs text-[#767169] mt-0.5">
+              When turned off, BuildSignal blocks external AI calls and runs deterministic local rules only.
             </p>
           </div>
           <input
             type="checkbox"
             checked={settings.aiConsentGranted}
             onChange={(e) => onUpdateSettings({ aiConsentGranted: e.target.checked })}
-            className="mt-1 h-4 w-4 accent-[#22D3EE]"
+            className="mt-1 h-4 w-4 accent-[#0F0E0D]"
           />
         </label>
-        <label className="flex items-start justify-between gap-4 cursor-pointer pt-3 border-t border-[#1F293D]">
+        <label className="flex items-start justify-between gap-4 cursor-pointer pt-3 border-t border-[#E6E2DA]">
           <div>
-            <p className="text-xs font-medium text-slate-100">Prefer Deterministic Demo Mode</p>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Useful for offline presentations or comparing deterministic rules against live Gemini reasoning.
+            <p className="text-xs font-semibold text-[#0F0E0D]">Prefer Offline Deterministic Demo Mode</p>
+            <p className="text-xs text-[#767169] mt-0.5">
+              Great for offline demos or comparing deterministic rules side-by-side with live Gemini.
             </p>
           </div>
           <input
             type="checkbox"
             checked={settings.preferDemoMode}
             onChange={(e) => onUpdateSettings({ preferDemoMode: e.target.checked })}
-            className="mt-1 h-4 w-4 accent-[#22D3EE]"
+            className="mt-1 h-4 w-4 accent-[#0F0E0D]"
           />
         </label>
       </section>
 
       {/* Data Management */}
-      <section className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 space-y-4">
-        <h2 className="text-sm font-semibold text-slate-100">Local Persistence Management</h2>
+      <section className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-2xl p-6 space-y-4">
+        <h2 className="text-sm font-bold text-[#0F0E0D]">Demo vs. Local Persistence Management</h2>
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             onClick={() => setConfirmReset(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-200 border border-[#1F293D] rounded-md hover:bg-[#141B2B]"
+            className="btn-spring inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#0F0E0D] bg-[#F2F0EB] border border-[#D4CEC4] rounded-xl hover:bg-[#E8E4DC]"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Reset to 4 Judge Demo Projects
+            <RotateCcw className="w-3.5 h-3.5 text-[#0F0E0D]" />
+            Reset to 4 Demo Projects
           </button>
           <button
             type="button"
             onClick={() => setConfirmClear(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-red-300 border border-red-500/40 rounded-md hover:bg-red-500/10"
+            className="btn-spring inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-xl hover:bg-[#FEE2E2]"
           >
             <Trash2 className="w-3.5 h-3.5" />
             Clear All Browser Data
@@ -329,12 +432,12 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* Known Limitations & Honesty Note */}
-      <section className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 space-y-2 text-xs text-slate-400 leading-relaxed">
-        <h2 className="text-sm font-semibold text-slate-100">Known Limitations & Architecture Notes</h2>
-        <p>• Guest Demo Mode persists in browser localStorage. Signed-in accounts persist to a local server-side JSON store (.buildsignal-data/store.json) with scrypt password hashing, per-user salt, in-memory Bearer sessions, and owner-scoped access checks (no hosted cloud SQL or email password reset configured).</p>
-        <p>• Public client review links strip owner metadata and email addresses, exposing only the token-scoped review payload.</p>
-        <p>• Scenario infrastructure estimates and risk scores are qualitative planning aids — no live load testing, security penetration testing, or regulatory certification is performed.</p>
+      {/* Honesty Notes */}
+      <section className="bg-[#F7F6F3] border border-[#E6E2DA] rounded-2xl p-5 space-y-1.5 text-xs text-[#4F4B45] leading-relaxed">
+        <h2 className="text-sm font-bold text-[#0F0E0D]">Architecture &amp; Honesty Disclosure</h2>
+        <p>• Guest Demo Mode persists locally in your browser. Signed-in accounts persist to a server-side JSON store (`.buildsignal-data/store.json`) with `scrypt` password hashing, persisted SHA-256-hashed `HttpOnly` sessions, serialized write guards, and owner-scoped access checks.</p>
+        <p>• `PATCH /api/ai/config` requires authentication; public client review links expose only token-scoped fields without owner IDs or emails.</p>
+        <p>• For multi-instance cloud scaling, migrate `.buildsignal-data/store.json` to a hosted PostgreSQL/Cloud SQL or Firestore database.</p>
       </section>
 
       <ConfirmDialog

@@ -20,10 +20,17 @@ export interface StoredProjectRecord {
   updatedAt: string;
 }
 
+interface StoredSession {
+  tokenHash: string;
+  userId: string;
+  expiresAt: number;
+}
+
 interface PersistedDatabase {
   schemaVersion: number;
   users: StoredUser[];
   projects: StoredProjectRecord[];
+  sessions: StoredSession[];
 }
 
 export interface PublicUser {
@@ -35,6 +42,7 @@ export interface PublicUser {
 
 const DATA_DIR = path.resolve(process.cwd(), '.buildsignal-data');
 const DB_FILE = path.resolve(DATA_DIR, 'store.json');
+const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 
 function ensureSafeDbPath(targetPath: string): string {
   const resolved = path.resolve(targetPath);
@@ -46,9 +54,10 @@ function ensureSafeDbPath(targetPath: string): string {
 
 function emptyDb(): PersistedDatabase {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     users: [],
     projects: [],
+    sessions: [],
   };
 }
 
@@ -63,20 +72,50 @@ function loadDb(): PersistedDatabase {
     if (!Array.isArray(parsed.users) || !Array.isArray(parsed.projects)) {
       return emptyDb();
     }
+    const now = Date.now();
+    const sessions = Array.isArray(parsed.sessions)
+      ? parsed.sessions.filter(
+          (s): s is StoredSession =>
+            Boolean(s) &&
+            typeof s.tokenHash === 'string' &&
+            typeof s.userId === 'string' &&
+            typeof s.expiresAt === 'number' &&
+            s.expiresAt > now
+        )
+      : [];
     return {
-      schemaVersion: 1,
+      schemaVersion: 2,
       users: parsed.users,
       projects: parsed.projects,
+      sessions,
     };
   } catch {
     return emptyDb();
   }
 }
 
+/* ── Serialized write guard prevents concurrent JSON clobbering in-process ── */
+let writeLock = false;
+function withDbLock<T>(fn: () => T): T {
+  // Node.js single-threaded event loop makes synchronous read-modify-write atomic
+  // per tick; lock flag guards against re-entrant invocations.
+  if (writeLock) {
+    throw new Error('Concurrent storage mutation rejected.');
+  }
+  writeLock = true;
+  try {
+    return fn();
+  } finally {
+    writeLock = false;
+  }
+}
+
 function saveDb(db: PersistedDatabase): void {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const safePath = ensureSafeDbPath(DB_FILE);
-  const tmpPath = ensureSafeDbPath(path.resolve(DATA_DIR, `store.${crypto.randomBytes(6).toString('hex')}.tmp`));
+  const tmpPath = ensureSafeDbPath(
+    path.resolve(DATA_DIR, `store.${crypto.randomBytes(6).toString('hex')}.tmp`)
+  );
   fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), { encoding: 'utf-8', mode: 0o600 });
   fs.renameSync(tmpPath, safePath);
 }
@@ -96,6 +135,10 @@ export function verifyPassword(password: string, salt: string, storedHashHex: st
   return crypto.timingSafeEqual(candidate, stored);
 }
 
+function hashSessionToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
 export function toPublicUser(user: StoredUser): PublicUser {
   return {
     id: user.id,
@@ -105,35 +148,43 @@ export function toPublicUser(user: StoredUser): PublicUser {
   };
 }
 
-/* ── In-Memory Bearer Sessions (with TTL) ── */
-
-interface ActiveSession {
-  userId: string;
-  expiresAt: number;
-}
-
-const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
-const sessions = new Map<string, ActiveSession>();
+/* ── Persisted Hashed Sessions (12h TTL — survives server restarts) ── */
 
 export function issueSessionToken(userId: string): string {
-  const token = crypto.randomBytes(32).toString('hex');
-  sessions.set(token, { userId, expiresAt: Date.now() + SESSION_TTL_MS });
-  return token;
+  return withDbLock(() => {
+    const db = loadDb();
+    const token = crypto.randomBytes(32).toString('hex');
+    const tokenHash = hashSessionToken(token);
+    const now = Date.now();
+    db.sessions = db.sessions.filter((s) => s.expiresAt > now).slice(-200);
+    db.sessions.push({ tokenHash, userId, expiresAt: now + SESSION_TTL_MS });
+    saveDb(db);
+    return token;
+  });
 }
 
 export function revokeSessionToken(token: string): void {
-  sessions.delete(token);
+  withDbLock(() => {
+    const db = loadDb();
+    const tokenHash = hashSessionToken(token);
+    const next = db.sessions.filter((s) => s.tokenHash !== tokenHash);
+    if (next.length !== db.sessions.length) {
+      db.sessions = next;
+      saveDb(db);
+    }
+  });
 }
 
 export function getUserBySessionToken(token: string | undefined): PublicUser | null {
-  if (!token) return null;
-  const session = sessions.get(token);
-  if (!session) return null;
-  if (Date.now() > session.expiresAt) {
-    sessions.delete(token);
-    return null;
-  }
+  if (!token || token.length < 16) return null;
   const db = loadDb();
+  const tokenHash = hashSessionToken(token);
+  const session = db.sessions.find((s) => {
+    const a = Buffer.from(s.tokenHash, 'hex');
+    const b = Buffer.from(tokenHash, 'hex');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  });
+  if (!session || Date.now() > session.expiresAt) return null;
   const found = db.users.find((u) => u.id === session.userId);
   return found ? toPublicUser(found) : null;
 }
@@ -146,22 +197,31 @@ export function registerUser(input: {
   password: string;
 }): { user: PublicUser; token: string } | { error: string; status: number } {
   const normalizedEmail = input.email.trim().toLowerCase();
-  const db = loadDb();
-  if (db.users.some((u) => u.email === normalizedEmail)) {
-    return { error: 'An account with this email already exists.', status: 409 };
-  }
-  const { salt, hash } = hashPassword(input.password);
-  const newUser: StoredUser = {
-    id: `usr_${crypto.randomBytes(8).toString('hex')}`,
-    email: normalizedEmail,
-    displayName: input.displayName.trim(),
-    passwordSalt: salt,
-    passwordHash: hash,
-    createdAt: new Date().toISOString(),
-  };
-  db.users.push(newUser);
-  saveDb(db);
-  return { user: toPublicUser(newUser), token: issueSessionToken(newUser.id) };
+  const created = withDbLock(() => {
+    const db = loadDb();
+    if (db.users.some((u) => u.email === normalizedEmail)) {
+      return { error: 'An account with this email already exists.', status: 409 } as const;
+    }
+    const { salt, hash } = hashPassword(input.password);
+    const newUser: StoredUser = {
+      id: `usr_${crypto.randomBytes(8).toString('hex')}`,
+      email: normalizedEmail,
+      displayName: input.displayName.trim(),
+      passwordSalt: salt,
+      passwordHash: hash,
+      createdAt: new Date().toISOString(),
+    };
+    const token = crypto.randomBytes(32).toString('hex');
+    db.users.push(newUser);
+    db.sessions.push({
+      tokenHash: hashSessionToken(token),
+      userId: newUser.id,
+      expiresAt: Date.now() + SESSION_TTL_MS,
+    });
+    saveDb(db);
+    return { user: toPublicUser(newUser), token } as const;
+  });
+  return created;
 }
 
 export function authenticateUser(input: {
@@ -169,12 +229,23 @@ export function authenticateUser(input: {
   password: string;
 }): { user: PublicUser; token: string } | { error: string; status: number } {
   const normalizedEmail = input.email.trim().toLowerCase();
-  const db = loadDb();
-  const user = db.users.find((u) => u.email === normalizedEmail);
-  if (!user || !verifyPassword(input.password, user.passwordSalt, user.passwordHash)) {
-    return { error: 'Invalid email or password.', status: 401 };
-  }
-  return { user: toPublicUser(user), token: issueSessionToken(user.id) };
+  return withDbLock(() => {
+    const db = loadDb();
+    const user = db.users.find((u) => u.email === normalizedEmail);
+    if (!user || !verifyPassword(input.password, user.passwordSalt, user.passwordHash)) {
+      return { error: 'Invalid email or password.', status: 401 };
+    }
+    const token = crypto.randomBytes(32).toString('hex');
+    const now = Date.now();
+    db.sessions = db.sessions.filter((s) => s.expiresAt > now).slice(-200);
+    db.sessions.push({
+      tokenHash: hashSessionToken(token),
+      userId: user.id,
+      expiresAt: now + SESSION_TTL_MS,
+    });
+    saveDb(db);
+    return { user: toPublicUser(user), token };
+  });
 }
 
 /* ── Owner-Scoped Project CRUD ── */
@@ -187,42 +258,52 @@ export function listProjectsForOwner(ownerId: string): Project[] {
     .map((r) => r.project);
 }
 
-export function upsertProjectForOwner(ownerId: string, project: Project): { ok: true; project: Project } | { error: string; status: number } {
-  const db = loadDb();
-  const existingIdx = db.projects.findIndex((r) => r.id === project.id);
-  if (existingIdx !== -1 && db.projects[existingIdx].ownerId !== ownerId) {
-    return { error: 'You do not have permission to modify this project.', status: 403 };
-  }
-  const updatedAt = new Date().toISOString();
-  const safeProject: Project = { ...project, isDemo: false, updatedAt };
-  const record: StoredProjectRecord = {
-    id: safeProject.id,
-    ownerId,
-    reviewToken: safeProject.reviewToken,
-    project: safeProject,
-    updatedAt,
-  };
-  if (existingIdx === -1) {
-    db.projects.push(record);
-  } else {
-    db.projects[existingIdx] = record;
-  }
-  saveDb(db);
-  return { ok: true, project: safeProject };
+export function upsertProjectForOwner(
+  ownerId: string,
+  project: Project
+): { ok: true; project: Project } | { error: string; status: number } {
+  return withDbLock(() => {
+    const db = loadDb();
+    const existingIdx = db.projects.findIndex((r) => r.id === project.id);
+    if (existingIdx !== -1 && db.projects[existingIdx].ownerId !== ownerId) {
+      return { error: 'You do not have permission to modify this project.', status: 403 };
+    }
+    const updatedAt = new Date().toISOString();
+    const safeProject: Project = { ...project, isDemo: false, updatedAt };
+    const record: StoredProjectRecord = {
+      id: safeProject.id,
+      ownerId,
+      reviewToken: safeProject.reviewToken,
+      project: safeProject,
+      updatedAt,
+    };
+    if (existingIdx === -1) {
+      db.projects.push(record);
+    } else {
+      db.projects[existingIdx] = record;
+    }
+    saveDb(db);
+    return { ok: true, project: safeProject };
+  });
 }
 
-export function deleteProjectForOwner(ownerId: string, projectId: string): { ok: true } | { error: string; status: number } {
-  const db = loadDb();
-  const target = db.projects.find((r) => r.id === projectId);
-  if (!target) {
-    return { error: 'Project not found.', status: 404 };
-  }
-  if (target.ownerId !== ownerId) {
-    return { error: 'You do not have permission to delete this project.', status: 403 };
-  }
-  db.projects = db.projects.filter((r) => r.id !== projectId);
-  saveDb(db);
-  return { ok: true };
+export function deleteProjectForOwner(
+  ownerId: string,
+  projectId: string
+): { ok: true } | { error: string; status: number } {
+  return withDbLock(() => {
+    const db = loadDb();
+    const target = db.projects.find((r) => r.id === projectId);
+    if (!target) {
+      return { error: 'Project not found.', status: 404 };
+    }
+    if (target.ownerId !== ownerId) {
+      return { error: 'You do not have permission to delete this project.', status: 403 };
+    }
+    db.projects = db.projects.filter((r) => r.id !== projectId);
+    saveDb(db);
+    return { ok: true };
+  });
 }
 
 /* ── Sanitized Public Client Review Access (by opaque token only) ── */
@@ -232,7 +313,6 @@ export function getPublicReviewProject(reviewToken: string) {
   const record = db.projects.find((r) => r.reviewToken === reviewToken);
   if (!record) return null;
   const p = record.project;
-  // Strip private metadata (never expose ownerId, user email, or server paths)
   return {
     id: p.id,
     name: p.name,
@@ -249,22 +329,27 @@ export function getPublicReviewProject(reviewToken: string) {
   };
 }
 
-export function addPublicReviewComment(reviewToken: string, input: { authorName: string; message: string; relatedRequirementId?: string }) {
-  const db = loadDb();
-  const idx = db.projects.findIndex((r) => r.reviewToken === reviewToken);
-  if (idx === -1) return null;
-  const comment = {
-    id: `CMT-${Date.now()}`,
-    relatedRequirementId: input.relatedRequirementId,
-    authorName: input.authorName.trim(),
-    role: 'Simulated Client' as const,
-    message: input.message.trim(),
-    createdAt: new Date().toISOString(),
-  };
-  db.projects[idx].project.comments = [comment, ...db.projects[idx].project.comments];
-  db.projects[idx].updatedAt = new Date().toISOString();
-  saveDb(db);
-  return comment;
+export function addPublicReviewComment(
+  reviewToken: string,
+  input: { authorName: string; message: string; relatedRequirementId?: string }
+) {
+  return withDbLock(() => {
+    const db = loadDb();
+    const idx = db.projects.findIndex((r) => r.reviewToken === reviewToken);
+    if (idx === -1) return null;
+    const comment = {
+      id: `CMT-${Date.now()}`,
+      relatedRequirementId: input.relatedRequirementId,
+      authorName: input.authorName.trim(),
+      role: 'Simulated Client' as const,
+      message: input.message.trim(),
+      createdAt: new Date().toISOString(),
+    };
+    db.projects[idx].project.comments = [comment, ...db.projects[idx].project.comments];
+    db.projects[idx].updatedAt = new Date().toISOString();
+    saveDb(db);
+    return comment;
+  });
 }
 
 export function recordPublicReviewDecision(
@@ -272,13 +357,15 @@ export function recordPublicReviewDecision(
   reqId: string,
   approval: 'Pending' | 'Approved' | 'Rejected' | 'Clarification Requested'
 ) {
-  const db = loadDb();
-  const idx = db.projects.findIndex((r) => r.reviewToken === reviewToken);
-  if (idx === -1) return null;
-  const target = db.projects[idx].project.requirements.find((r) => r.id === reqId);
-  if (!target) return null;
-  target.clientApproval = approval;
-  db.projects[idx].updatedAt = new Date().toISOString();
-  saveDb(db);
-  return target;
+  return withDbLock(() => {
+    const db = loadDb();
+    const idx = db.projects.findIndex((r) => r.reviewToken === reviewToken);
+    if (idx === -1) return null;
+    const target = db.projects[idx].project.requirements.find((r) => r.id === reqId);
+    if (!target) return null;
+    target.clientApproval = approval;
+    db.projects[idx].updatedAt = new Date().toISOString();
+    saveDb(db);
+    return target;
+  });
 }

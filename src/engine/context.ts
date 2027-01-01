@@ -194,6 +194,26 @@ export function answerCopilotDeterministic(
   const coverage = calculateProofChainCoverage(project);
   const release = computeReleaseReadiness(project);
 
+  if (/test|criteria|untested|verify|verification|qa/.test(q)) {
+    const missingTests = coverage.gaps.withoutTests;
+    const failed = project.acceptanceCriteria.filter((c) => c.executionStatus === 'Failed');
+    const untestable = project.acceptanceCriteria.filter((c) => c.testability.status === 'Not Testable');
+    return {
+      answer: [
+        `Test & verification status for "${project.name}":`,
+        `• Acceptance criteria coverage: ${coverage.criteriaPct}% (${coverage.withCriteria}/${coverage.totalRequirements})`,
+        `• Passing test coverage: ${coverage.testPct}% (${coverage.withTests}/${coverage.totalRequirements})`,
+        missingTests.length ? `• Requirements missing passing tests: ${missingTests.join(', ')}` : '• All active requirements have passing tests.',
+        failed.length ? `• Failed criteria right now: ${failed.map((f) => f.id).join(', ')}` : '',
+        untestable.length ? `• Criteria scored Not Testable: ${untestable.map((u) => u.id).join(', ')}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      citedIds: [...missingTests.slice(0, 5), ...failed.map((f) => f.id), ...untestable.map((u) => u.id)],
+      suggestedNextActions: ['Add measurable thresholds in Testability', 'Update execution results inside ProofChain'],
+    };
+  }
+
   if (/unclear|ambiguous|vague|clarif|missing|conflict/.test(q)) {
     const open = project.requirements.filter((r) =>
       ['Needs Clarification', 'Missing', 'Conflicting', 'Assumed'].includes(r.status)
@@ -215,26 +235,6 @@ export function answerCopilotDeterministic(
         'Open Scenarios to lock exact thresholds',
         'Ask the client to confirm items in Client Review',
       ],
-    };
-  }
-
-  if (/test|criteria|untested|verify|verification|qa/.test(q)) {
-    const missingTests = coverage.gaps.withoutTests;
-    const failed = project.acceptanceCriteria.filter((c) => c.executionStatus === 'Failed');
-    const untestable = project.acceptanceCriteria.filter((c) => c.testability.status === 'Not Testable');
-    return {
-      answer: [
-        `Test & verification status for "${project.name}":`,
-        `• Acceptance criteria coverage: ${coverage.criteriaPct}% (${coverage.withCriteria}/${coverage.totalRequirements})`,
-        `• Passing test coverage: ${coverage.testPct}% (${coverage.withTests}/${coverage.totalRequirements})`,
-        missingTests.length ? `• Requirements missing passing tests: ${missingTests.join(', ')}` : '• All active requirements have passing tests.',
-        failed.length ? `• Failed criteria right now: ${failed.map((f) => f.id).join(', ')}` : '',
-        untestable.length ? `• Criteria scored Not Testable: ${untestable.map((u) => u.id).join(', ')}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n'),
-      citedIds: [...missingTests.slice(0, 5), ...failed.map((f) => f.id), ...untestable.map((u) => u.id)],
-      suggestedNextActions: ['Add measurable thresholds in Testability', 'Update execution results inside ProofChain'],
     };
   }
 

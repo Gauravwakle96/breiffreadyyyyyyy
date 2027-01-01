@@ -20,6 +20,11 @@ import {
   verifyQuoteInSource,
 } from '../engine/deterministic';
 import {
+  answerCopilotDeterministic,
+  chunkDocumentText,
+  retrieveRelevantContext,
+} from '../engine/context';
+import {
   buildBlueprintMarkdown,
   buildCriteriaCsv,
   buildProjectJson,
@@ -32,11 +37,15 @@ import {
   authenticateUser,
   deleteProjectForOwner,
   getPublicReviewProject,
+  getUserBySessionToken,
   hashPassword,
+  issueSessionToken,
   registerUser,
+  revokeSessionToken,
   upsertProjectForOwner,
   verifyPassword,
 } from '../../server/authStore';
+import { MAX_UPLOAD_BYTES, parseUploadedDocumentBuffer } from '../../server/contextEngine';
 
 const getEcom = () => createSampleProjects().find((p) => p.id === 'proj-ecommerce-demo')!;
 const getTransit = () => createSampleProjects().find((p) => p.id === 'proj-transit-demo')!;
@@ -340,5 +349,253 @@ describe('Server Auth Store & Owner Isolation', () => {
     // Alice can delete her own project
     const aliceDelete = deleteProjectForOwner(alice.user.id, ownedProject.id);
     expect('ok' in aliceDelete && aliceDelete.ok).toBe(true);
+  });
+
+  it('persists only SHA-256 hashed session tokens on disk and revokes cleanly', () => {
+    const suffix = Date.now() + 7;
+    const reg = registerUser({
+      email: `sess.${suffix}@example.test`,
+      displayName: 'Session Tester',
+      password: 'strong-session-pass-9',
+    });
+    expect('user' in reg).toBe(true);
+    if (!('user' in reg)) return;
+
+    const rawToken = issueSessionToken(reg.user.id);
+    expect(getUserBySessionToken(rawToken)?.id).toBe(reg.user.id);
+
+    const diskRaw = fs.readFileSync(dbPath, 'utf-8');
+    expect(diskRaw).not.toContain(rawToken);
+    expect(diskRaw).toContain('"schemaVersion": 2');
+
+    revokeSessionToken(rawToken);
+    expect(getUserBySessionToken(rawToken)).toBeNull();
+  });
+});
+
+describe('Context Retrieval, Project Isolation & Local Copilot', () => {
+  it('chunks long documents with overlapping context labels', () => {
+    const longText = Array.from({ length: 30 }, (_, i) => `Sentence ${i + 1} describes operational requirement rule alpha.`).join(' ');
+    const chunks = chunkDocumentText('DOC-1', 'spec.md', longText, 400, 80);
+    expect(chunks.length).toBeGreaterThan(2);
+    expect(chunks[0].locationLabel).toBe('spec.md · Section 1');
+    expect(chunks.every((c) => c.docId === 'DOC-1')).toBe(true);
+  });
+
+  it('isolates document context strictly to the active project', () => {
+    const projA = getEcom();
+    const projB = getTransit();
+    const secretMarker = 'UNIQUE_MARITIME_SECRET_9941';
+    const docB = {
+      id: 'DOC-B',
+      name: 'transit-private.txt',
+      mimeType: 'text/plain',
+      sizeBytes: 64,
+      kind: 'txt' as const,
+      textContent: `Confidential clause: ${secretMarker} applies only to Project B.`,
+      chunks: chunkDocumentText('DOC-B', 'transit-private.txt', `Confidential clause: ${secretMarker} applies only to Project B.`),
+      uploadedAt: new Date().toISOString(),
+      charCount: 64,
+    };
+    const ctxA = retrieveRelevantContext({ ...projA, documents: [] }, secretMarker);
+    const ctxB = retrieveRelevantContext({ ...projB, documents: [docB] }, secretMarker);
+    expect(ctxA.contextText).not.toContain(secretMarker);
+    expect(ctxB.contextText).toContain(secretMarker);
+  });
+
+  it('answers unclear, test, build-first, and release-blocker queries deterministically', () => {
+    const transit = getTransit();
+    const unclear = answerCopilotDeterministic(transit, 'What requirements are still unclear?');
+    expect(unclear.answer.length).toBeGreaterThan(20);
+    expect(unclear.citedIds.length).toBeGreaterThan(0);
+
+    const tests = answerCopilotDeterministic(transit, 'Which tests are missing or failed?');
+    expect(tests.answer).toContain('Acceptance criteria coverage');
+
+    const buildFirst = answerCopilotDeterministic(transit, 'What should we build first?');
+    expect(buildFirst.answer).toContain('Recommended starting order');
+
+    const release = answerCopilotDeterministic(transit, 'What blocks release readiness?');
+    expect(release.answer).toContain('Release Gate verdict:');
+  });
+});
+
+describe('Universal 12-Industry Deterministic Pipeline', () => {
+  const scenarios = [
+    {
+      industry: 'Agriculture Cold-Chain',
+      prompt: 'Build a cold-chain IoT temperature monitor for 400 refrigerated trucks with SMS alerts when cargo exceeds 4C for 10 minutes. Must be fast.',
+    },
+    {
+      industry: 'Veterinary Clinic',
+      prompt: 'Create a veterinary appointment and vaccination record system for 3 clinics with owner reminders. Initially 500 pets, later note says 50,000 pets.',
+    },
+    {
+      industry: 'Banking Loan Underwriting',
+      prompt: 'Develop a small-business loan underwriting portal with document verification, credit rule scoring, and audit logs. Do not include crypto payouts.',
+    },
+    {
+      industry: 'Maritime Cargo',
+      prompt: 'Build a container manifest tracker for port operators with customs hold alerts, bill of lading uploads, and role-based access.',
+    },
+    {
+      industry: 'Cybersecurity SOC Triage',
+      prompt: 'Create an incident triage console ingesting SIEM alerts, SLA escalation timers within 15 minutes, and post-mortem exports.',
+    },
+    {
+      industry: 'Real Estate Leasing',
+      prompt: 'Develop a commercial lease management app tracking renewals, maintenance tickets, and rent invoices. Launch in April or July.',
+    },
+    {
+      industry: 'Manufacturing PLC Inventory',
+      prompt: 'Build a factory spare-parts inventory tracker syncing PLC downtime counters with reorder notifications and barcode scanning.',
+    },
+    {
+      industry: 'Restaurant Kitchen Ops',
+      prompt: 'Create a kitchen display system syncing table orders, prep station timers under 5 seconds, allergen warnings, and shift summaries.',
+    },
+    {
+      industry: 'Municipal Waste Routing',
+      prompt: 'Develop a city waste collection route optimizer for 120 trucks with missed-pickup citizen reports and depot weigh-in records.',
+    },
+    {
+      industry: 'Nonprofit Grant Disbursement',
+      prompt: 'Build a grant application portal with committee scoring rubrics, milestone disbursements, and tax receipt generation.',
+    },
+    {
+      industry: 'Solar Microgrid Dispatch',
+      prompt: 'Create a microgrid dispatch dashboard monitoring battery state of charge, inverter faults, and peak-shaving schedules.',
+    },
+    {
+      industry: 'Hotel Housekeeping',
+      prompt: 'Develop a hotel room turnover tracker connecting front-desk checkouts with housekeeping checklists and inspection photos.',
+    },
+  ];
+
+  it('extracts requirements, checks quotes, risks, criteria, ProofChain coverage, and exports across 12 distinct industries', () => {
+    const firstTitles = new Set<string>();
+    const base = getEcom();
+
+    for (const s of scenarios) {
+      const analysis = analyzeRequestDeterministic(s.prompt);
+      expect(analysis.requirements.length, s.industry).toBeGreaterThan(0);
+      firstTitles.add(`${s.industry}:${analysis.requirements[0].title}`);
+
+      // Every extracted evidenceQuote that exists must verify truthfully in the original request
+      for (const req of analysis.requirements) {
+        if (req.evidenceQuote.trim()) {
+          const check = verifyQuoteInSource(s.prompt, req.evidenceQuote);
+          expect(check.state, `${s.industry} -> ${req.evidenceQuote}`).not.toBe('unverified');
+        }
+      }
+
+      const project = {
+        ...base,
+        id: `test-${s.industry.toLowerCase().replace(/\s+/g, '-')}`,
+        name: s.industry,
+        category: s.industry,
+        originalRequest: s.prompt,
+        requirements: analysis.requirements,
+        acceptanceCriteria: analysis.acceptanceCriteria,
+        risks: analysis.risks,
+        dependencies: analysis.dependencies,
+      };
+      const cov = calculateProofChainCoverage(project);
+      expect(cov.totalRequirements).toBeGreaterThan(0);
+      const md = buildBlueprintMarkdown(project);
+      expect(md).toContain(s.industry);
+      const csv = buildRequirementsCsv(project);
+      expect(csv.length).toBeGreaterThan(20);
+    }
+
+    expect(firstTitles.size).toBe(12);
+  });
+});
+
+function buildMinimalPdfBuffer(text: string): Buffer {
+  const safeText = text.replace(/[()\\]/g, '');
+  const stream = `BT /F1 12 Tf 72 720 Td (${safeText}) Tj ET`;
+  const objs = [
+    '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n',
+    '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n',
+    '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n',
+    `4 0 obj << /Length ${Buffer.byteLength(stream, 'utf8')} >> stream\n${stream}\nendstream endobj\n`,
+    '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n',
+  ];
+  let body = '%PDF-1.4\n';
+  const offsets: number[] = [0];
+  for (const obj of objs) {
+    offsets.push(Buffer.byteLength(body, 'utf8'));
+    body += obj;
+  }
+  const xrefPos = Buffer.byteLength(body, 'utf8');
+  body += `xref\n0 ${objs.length + 1}\n`;
+  body += '0000000000 65535 f \n';
+  for (let i = 1; i < offsets.length; i++) {
+    body += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  body += `trailer << /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  return Buffer.from(body, 'utf8');
+}
+
+describe('Server Document Parser Validation', () => {
+  it('parses valid TXT, MD, CSV, and PDF buffers into chunked documents', async () => {
+    const txt = await parseUploadedDocumentBuffer({
+      originalname: 'brief.txt',
+      mimetype: 'text/plain',
+      buffer: Buffer.from('Client requests role-based dashboard and invoice export within 30 days.'),
+    });
+    expect('document' in txt && txt.document.kind === 'txt' && txt.document.chunks.length > 0).toBe(true);
+
+    const md = await parseUploadedDocumentBuffer({
+      originalname: 'scope.md',
+      mimetype: 'text/markdown',
+      buffer: Buffer.from('# Scope\n- Support SSO login\n- Audit trail export'),
+    });
+    expect('document' in md && md.document.kind === 'md').toBe(true);
+
+    const csv = await parseUploadedDocumentBuffer({
+      originalname: 'reqs.csv',
+      mimetype: 'text/csv',
+      buffer: Buffer.from('id,title\n1,Login\n2,Billing Export'),
+    });
+    expect('document' in csv && csv.document.kind === 'csv').toBe(true);
+
+    const pdf = await parseUploadedDocumentBuffer({
+      originalname: 'client-brief.pdf',
+      mimetype: 'application/pdf',
+      buffer: buildMinimalPdfBuffer('BuildSignal PDF extraction test brief'),
+    });
+    expect('document' in pdf && pdf.document.kind === 'pdf' && pdf.document.textContent.includes('BuildSignal')).toBe(true);
+  });
+
+  it('rejects unsupported extensions, empty files, oversized files, and binary content disguised as text', async () => {
+    const exe = await parseUploadedDocumentBuffer({
+      originalname: 'malware.exe',
+      mimetype: 'application/octet-stream',
+      buffer: Buffer.from('MZfakebinary'),
+    });
+    expect('code' in exe && exe.code === 'UNSUPPORTED_FILE_TYPE').toBe(true);
+
+    const empty = await parseUploadedDocumentBuffer({
+      originalname: 'empty.txt',
+      mimetype: 'text/plain',
+      buffer: Buffer.alloc(0),
+    });
+    expect('code' in empty && empty.code === 'EMPTY_FILE').toBe(true);
+
+    const oversized = await parseUploadedDocumentBuffer({
+      originalname: 'huge.txt',
+      mimetype: 'text/plain',
+      buffer: Buffer.alloc(MAX_UPLOAD_BYTES + 10, 'a'),
+    });
+    expect('code' in oversized && oversized.code === 'FILE_TOO_LARGE').toBe(true);
+
+    const binaryAsTxt = await parseUploadedDocumentBuffer({
+      originalname: 'fake.txt',
+      mimetype: 'text/plain',
+      buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x00, 0x01, 0x02]),
+    });
+    expect('code' in binaryAsTxt && binaryAsTxt.code === 'BINARY_CONTENT').toBe(true);
   });
 });

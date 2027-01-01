@@ -10,48 +10,48 @@ import {
 } from 'lucide-react';
 import type { QuoteVerificationState, RequirementStatus, TestabilityStatus } from '../../types/buildsignal';
 
-/* ── Unboxed Semantic Status Labels (color + icon + text, zero pill clutter) ── */
+/* ── Unboxed Semantic Status Labels (WCAG AA on warm ivory/white) ── */
 
 export function StatusText({ status }: { status: RequirementStatus }) {
   switch (status) {
     case 'Confirmed':
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 whitespace-nowrap">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1F7A53] whitespace-nowrap">
           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
           Confirmed
         </span>
       );
     case 'Needs Clarification':
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-400 whitespace-nowrap">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#854D0E] whitespace-nowrap">
           <CircleHelp className="w-3.5 h-3.5 shrink-0" />
           Needs Clarification
         </span>
       );
     case 'Missing':
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-rose-400 whitespace-nowrap">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#B91C1C] whitespace-nowrap">
           <XCircle className="w-3.5 h-3.5 shrink-0" />
           Missing
         </span>
       );
     case 'Conflicting':
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-red-400 whitespace-nowrap">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#991B1B] whitespace-nowrap">
           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
           Conflicting
         </span>
       );
     case 'Assumed':
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-orange-300 whitespace-nowrap">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#9A3412] whitespace-nowrap">
           <Info className="w-3.5 h-3.5 shrink-0" />
           Assumed
         </span>
       );
     case 'Proposed':
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-violet-400 whitespace-nowrap">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D5C43] whitespace-nowrap">
           <Sparkles className="w-3.5 h-3.5 shrink-0" />
           Proposed
         </span>
@@ -61,25 +61,25 @@ export function StatusText({ status }: { status: RequirementStatus }) {
 
 export function VerificationText({ state }: { state: QuoteVerificationState }) {
   if (state === 'verified_exact') {
-    return <span className="text-xs font-medium text-emerald-400 whitespace-nowrap">Verified exact</span>;
+    return <span className="text-xs font-semibold text-[#1F7A53] whitespace-nowrap">Verified exact</span>;
   }
   if (state === 'verified_normalized') {
-    return <span className="text-xs font-medium text-cyan-300 whitespace-nowrap">Verified normalized</span>;
+    return <span className="text-xs font-semibold text-[#2B6E52] whitespace-nowrap">Verified normalized</span>;
   }
   if (state === 'unverified') {
-    return <span className="text-xs font-medium text-red-400 whitespace-nowrap">Unverified quote</span>;
+    return <span className="text-xs font-semibold text-[#B91C1C] whitespace-nowrap">Unverified quote</span>;
   }
-  return <span className="text-xs font-medium text-slate-400 whitespace-nowrap">No quote</span>;
+  return <span className="text-xs font-medium text-[#64746B] whitespace-nowrap">No quote</span>;
 }
 
 export function TestabilityText({ status }: { status: TestabilityStatus }) {
   if (status === 'Potentially Testable') {
-    return <span className="text-xs font-medium text-emerald-400 whitespace-nowrap">Potentially Testable</span>;
+    return <span className="text-xs font-semibold text-[#1F7A53] whitespace-nowrap">Potentially Testable</span>;
   }
   if (status === 'Partially Testable') {
-    return <span className="text-xs font-medium text-amber-400 whitespace-nowrap">Partially Testable</span>;
+    return <span className="text-xs font-semibold text-[#854D0E] whitespace-nowrap">Partially Testable</span>;
   }
-  return <span className="text-xs font-medium text-rose-400 whitespace-nowrap">Not Testable</span>;
+  return <span className="text-xs font-semibold text-[#B91C1C] whitespace-nowrap">Not Testable</span>;
 }
 
 /* ── Confirmation Modal ── */
@@ -104,41 +104,41 @@ export function ConfirmDialog({
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F0E0D]/40 backdrop-blur-md p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-title"
     >
-      <div className="w-full max-w-md bg-[#0E131F] border border-[#1F293D] rounded-lg p-6">
+      <div className="w-full max-w-md glass-modal rounded-3xl p-6 check-pop">
         <div className="flex items-start justify-between gap-4">
-          <h3 id="confirm-title" className="text-base font-semibold text-slate-100">
+          <h3 id="confirm-title" className="text-base font-bold text-[#0F0E0D]">
             {title}
           </h3>
           <button
             type="button"
             onClick={onCancel}
-            className="text-slate-400 hover:text-slate-200 p-1 rounded"
+            className="text-[#767169] hover:text-[#0F0E0D] p-1 rounded-lg"
             aria-label="Close dialog"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
-        <p className="mt-3 text-sm text-slate-300 leading-relaxed">{message}</p>
+        <p className="mt-3 text-sm text-[#4F4B45] leading-relaxed">{message}</p>
         <div className="mt-6 flex items-center justify-end gap-3">
           <button
             type="button"
             onClick={onCancel}
-            className="px-4 py-2 text-xs font-medium text-slate-300 border border-[#1F293D] rounded-md hover:bg-[#141B2B] transition-colors whitespace-nowrap"
+            className="btn-gloss-glass px-4 py-2 text-xs font-semibold rounded-full whitespace-nowrap"
           >
             Cancel
           </button>
           <button
             type="button"
             onClick={onConfirm}
-            className={`px-4 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+            className={`px-4 py-2 text-xs font-bold rounded-full whitespace-nowrap ${
               destructive
-                ? 'bg-red-600 hover:bg-red-500 text-white'
-                : 'bg-[#22D3EE] hover:bg-cyan-300 text-[#07090F]'
+                ? 'btn-spring bg-gradient-to-b from-[#DC2626] to-[#B91C1C] hover:brightness-105 text-white border border-[#991B1B]/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_8px_20px_-8px_rgba(185,28,28,0.5)]'
+                : 'btn-obsidian'
             }`}
           >
             {confirmLabel}
@@ -171,19 +171,19 @@ export function ToastStack({
         <div
           key={t.id}
           role="status"
-          className={`flex items-center justify-between gap-3 px-4 py-3 text-xs font-medium rounded-md border bg-[#0E131F] ${
+          className={`check-pop glass-toast flex items-center justify-between gap-3 px-4 py-3 text-xs font-semibold rounded-2xl border ${
             t.tone === 'success'
-              ? 'border-emerald-500/40 text-emerald-200'
+              ? 'bg-[#0D0D0E]/92 border-white/15 text-white'
               : t.tone === 'error'
-              ? 'border-red-500/40 text-red-200'
-              : 'border-[#2E3D59] text-slate-200'
+              ? 'bg-[#FEF2F2]/94 border-[#FECACA] text-[#991B1B]'
+              : 'bg-[#FDF2E4]/94 border-[#F0CAA1] text-[#9A3F0B]'
           }`}
         >
           <span>{t.text}</span>
           <button
             type="button"
             onClick={() => onDismiss(t.id)}
-            className="text-slate-400 hover:text-white shrink-0"
+            className="text-current opacity-70 hover:opacity-100 shrink-0"
             aria-label="Dismiss notification"
           >
             <X className="w-3.5 h-3.5" />
@@ -194,7 +194,7 @@ export function ToastStack({
   );
 }
 
-/* ── New Project Modal ── */
+/* ── Legacy New Project Draft interface kept exported for compatibility ── */
 
 export interface NewProjectDraft {
   name: string;
@@ -218,206 +218,45 @@ export function CreateProjectModal({
   onCreate: (draft: NewProjectDraft) => void;
 }) {
   const [name, setName] = useState('');
-  const [category, setCategory] = useState('Web Application');
-  const [clientName, setClientName] = useState('');
-  const [description, setDescription] = useState('');
-  const [expectedDeadline, setExpectedDeadline] = useState('');
-  const [budgetRange, setBudgetRange] = useState('');
-  const [preferredTech, setPreferredTech] = useState('');
-  const [complexity, setComplexity] = useState<'Low' | 'Medium' | 'High' | 'Enterprise'>('Medium');
   const [originalRequest, setOriginalRequest] = useState('');
-  const [error, setError] = useState('');
-
   if (!open) return null;
-
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (name.trim().length < 2) {
-      setError('Enter a project name (at least 2 characters).');
-      return;
-    }
-    if (originalRequest.trim().length < 12) {
-      setError('Paste the client project request (at least 12 characters).');
-      return;
-    }
-    onCreate({
-      name: name.trim(),
-      category: category.trim() || 'General',
-      clientName: clientName.trim(),
-      description: description.trim(),
-      expectedDeadline: expectedDeadline.trim(),
-      budgetRange: budgetRange.trim(),
-      preferredTech: preferredTech.trim(),
-      complexity,
-      originalRequest: originalRequest.trim(),
-    });
-    setName('');
-    setClientName('');
-    setDescription('');
-    setExpectedDeadline('');
-    setBudgetRange('');
-    setPreferredTech('');
-    setOriginalRequest('');
-    setError('');
-  }
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="create-project-title"
-    >
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F0E0D]/40 backdrop-blur-md p-4">
       <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-2xl bg-[#0E131F] border border-[#1F293D] rounded-lg p-6 my-8"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (name.trim().length < 2 || originalRequest.trim().length < 12) return;
+          onCreate({
+            name: name.trim(),
+            category: 'General',
+            clientName: 'Customer',
+            description: originalRequest.trim().slice(0, 140),
+            expectedDeadline: 'TBD',
+            budgetRange: 'TBD',
+            preferredTech: 'Recommended',
+            complexity: 'Medium',
+            originalRequest: originalRequest.trim(),
+          });
+        }}
+        className="w-full max-w-lg glass-modal rounded-3xl p-6 space-y-4 check-pop"
       >
-        <div className="flex items-center justify-between border-b border-[#1F293D] pb-4">
-          <div>
-            <h2 id="create-project-title" className="text-lg font-semibold text-slate-100">
-              Create New Project
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Optional metadata fields can be skipped and clarified later.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-slate-400 hover:text-slate-200 p-1 rounded"
-            aria-label="Close modal"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
-              Project Name *
-            </label>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Clinic Booking Portal"
-              className="w-full px-3 py-2 text-sm bg-[#07090F] border border-[#1F293D] rounded-md text-slate-100 placeholder:text-slate-500 focus:border-[#22D3EE]"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Category</label>
-            <select
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              className="w-full px-3 py-2 text-sm bg-[#07090F] border border-[#1F293D] rounded-md text-slate-100 focus:border-[#22D3EE]"
-            >
-              <option>Web Application</option>
-              <option>E-Commerce</option>
-              <option>Healthcare</option>
-              <option>EdTech</option>
-              <option>SaaS Platform</option>
-              <option>Internal Tool</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Complexity</label>
-            <select
-              value={complexity}
-              onChange={(e) => setComplexity(e.target.value as NewProjectDraft['complexity'])}
-              className="w-full px-3 py-2 text-sm bg-[#07090F] border border-[#1F293D] rounded-md text-slate-100 focus:border-[#22D3EE]"
-            >
-              <option value="Low">Low</option>
-              <option value="Medium">Medium</option>
-              <option value="High">High</option>
-              <option value="Enterprise">Enterprise</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Client Name (optional)</label>
-            <input
-              value={clientName}
-              onChange={(e) => setClientName(e.target.value)}
-              placeholder="Client or identifier"
-              className="w-full px-3 py-2 text-sm bg-[#07090F] border border-[#1F293D] rounded-md text-slate-100 placeholder:text-slate-500"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Expected Deadline (optional)</label>
-            <input
-              value={expectedDeadline}
-              onChange={(e) => setExpectedDeadline(e.target.value)}
-              placeholder="e.g. June 15 or TBC"
-              className="w-full px-3 py-2 text-sm bg-[#07090F] border border-[#1F293D] rounded-md text-slate-100 placeholder:text-slate-500"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Budget Range (optional)</label>
-            <input
-              value={budgetRange}
-              onChange={(e) => setBudgetRange(e.target.value)}
-              placeholder="e.g. ₹75,000 – ₹1,00,000"
-              className="w-full px-3 py-2 text-sm bg-[#07090F] border border-[#1F293D] rounded-md text-slate-100 placeholder:text-slate-500"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Preferred Stack (optional)</label>
-            <input
-              value={preferredTech}
-              onChange={(e) => setPreferredTech(e.target.value)}
-              placeholder="e.g. React, PostgreSQL"
-              className="w-full px-3 py-2 text-sm bg-[#07090F] border border-[#1F293D] rounded-md text-slate-100 placeholder:text-slate-500"
-            />
-          </div>
-
-          <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Short Description (optional)</label>
-            <input
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="One-sentence summary of the project"
-              className="w-full px-3 py-2 text-sm bg-[#07090F] border border-[#1F293D] rounded-md text-slate-100 placeholder:text-slate-500"
-            />
-          </div>
-
-          <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
-              Original Client Request (preserved verbatim) *
-            </label>
-            <textarea
-              value={originalRequest}
-              onChange={(e) => setOriginalRequest(e.target.value)}
-              rows={5}
-              placeholder="Paste the client's email, chat message, or brief here..."
-              className="w-full px-3 py-2.5 text-sm bg-[#07090F] border border-[#1F293D] rounded-md text-slate-100 placeholder:text-slate-500 focus:border-[#22D3EE]"
-            />
-          </div>
-        </div>
-
-        {error && (
-          <p className="mt-3 text-xs text-red-400" role="alert">
-            {error}
-          </p>
-        )}
-
-        <div className="mt-6 flex items-center justify-end gap-3 border-t border-[#1F293D] pt-4">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 text-xs font-medium text-slate-300 border border-[#1F293D] rounded-md hover:bg-[#141B2B] whitespace-nowrap"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="px-4 py-2 text-xs font-medium bg-[#22D3EE] text-[#07090F] rounded-md hover:bg-cyan-300 transition-colors whitespace-nowrap"
-          >
-            Create Project
-          </button>
+        <h2 className="text-lg font-bold text-[#0F0E0D]">Create Project</h2>
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Project Name"
+          className="w-full px-3.5 py-2 text-sm bg-white border border-[#D4CEC4] rounded-xl text-[#0F0E0D]"
+        />
+        <textarea
+          value={originalRequest}
+          onChange={(e) => setOriginalRequest(e.target.value)}
+          rows={4}
+          placeholder="Client request..."
+          className="w-full px-3.5 py-2 text-sm bg-white border border-[#D4CEC4] rounded-xl text-[#0F0E0D]"
+        />
+        <div className="flex justify-end gap-2.5">
+          <button type="button" onClick={onClose} className="btn-gloss-glass px-4 py-2 text-xs font-semibold rounded-full">Cancel</button>
+          <button type="submit" className="btn-obsidian px-4 py-2 text-xs font-bold rounded-full">Create</button>
         </div>
       </form>
     </div>

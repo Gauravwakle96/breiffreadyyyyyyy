@@ -22,7 +22,7 @@ export class ApiClientError extends Error {
   }
 }
 
-async function postJson<T>(url: string, body: unknown, timeoutMs = 45000): Promise<T> {
+async function postJson<T>(url: string, body: unknown, timeoutMs = 120000): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -133,13 +133,19 @@ export async function apiFetchAiUsage(): Promise<AiUsageSnapshot> {
   return (await res.json()) as AiUsageSnapshot;
 }
 
-export async function apiUpdateAiConfig(patch: {
-  activeModel?: 'gemini-helium' | 'gemini-3.5-flash-lite';
-  usageLimitPerHour?: number;
-}): Promise<AiUsageSnapshot> {
+export async function apiUpdateAiConfig(
+  patch: {
+    activeModel?: 'gemini-helium' | 'gemini-3.5-flash-lite';
+    usageLimitPerHour?: number;
+  },
+  token?: string | null
+): Promise<AiUsageSnapshot> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch('/api/ai/config', {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
+    credentials: 'include',
     body: JSON.stringify(patch),
   });
   const data = await res.json().catch(() => ({}));
@@ -368,6 +374,7 @@ async function authedJson<T>(
     const res = await fetch(url, {
       method: opts.method,
       headers,
+      credentials: 'include',
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
       signal: controller.signal,
     });

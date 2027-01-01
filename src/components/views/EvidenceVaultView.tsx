@@ -75,29 +75,29 @@ export function EvidenceVaultView({
     <div className="space-y-6 view-enter">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-100">Evidence Vault</h1>
-          <p className="text-sm text-slate-400 mt-1">
+          <h1 className="text-2xl font-bold text-[#0F0E0D]">Evidence Vault</h1>
+          <p className="text-sm text-[#767169] mt-1">
             Deterministic substring verification checks every quotation against the verbatim client request. Unsupported claims are rejected.
           </p>
         </div>
         <div className="flex items-center gap-4 text-xs font-mono tabular-nums">
-          <span className="text-emerald-400">{verifiedCount} verified</span>
-          <span className="text-slate-600">·</span>
-          <span className="text-red-400">{unverifiedCount} rejected</span>
+          <span className="text-[#0F0E0D]">{verifiedCount} verified</span>
+          <span className="text-[#94A396]">·</span>
+          <span className="text-[#B91C1C]">{unverifiedCount} rejected</span>
         </div>
       </div>
 
       {/* Split Inspector */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left: Requirement Evidence List */}
-        <div className="lg:col-span-5 bg-[#0E131F] border border-[#1F293D] rounded-lg overflow-hidden">
-          <div className="px-4 py-3 border-b border-[#1F293D] flex items-center justify-between text-xs text-slate-400">
-            <span className="font-medium text-slate-200">Extracted Claims</span>
+        <div className="lg:col-span-5 bg-[#FFFFFF] border border-[#E6E2DA] rounded-lg overflow-hidden">
+          <div className="px-4 py-3 border-b border-[#E6E2DA] flex items-center justify-between text-xs text-[#767169]">
+            <span className="font-medium text-[#0F0E0D]">Extracted Claims</span>
             <span className="inline-flex items-center gap-1">
               <Search className="w-3.5 h-3.5" /> Select to inspect
             </span>
           </div>
-          <div className="divide-y divide-[#1F293D] max-h-[460px] overflow-y-auto">
+          <div className="divide-y divide-[#E6E2DA] max-h-[460px] overflow-y-auto">
             {project.requirements.map((r) => {
               const active = r.id === selectedReq?.id;
               return (
@@ -106,14 +106,14 @@ export function EvidenceVaultView({
                   type="button"
                   onClick={() => setSelectedReqId(r.id)}
                   className={`w-full text-left px-4 py-3.5 transition-colors ${
-                    active ? 'bg-[#141B2B]' : 'hover:bg-[#141B2B]/50'
+                    active ? 'bg-[#F2F0EB]' : 'hover:bg-[#F2F0EB]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-mono text-slate-400 tabular-nums">{r.id}</span>
+                    <span className="font-mono text-[#767169] tabular-nums">{r.id}</span>
                     <VerificationText state={r.verificationState} />
                   </div>
-                  <p className="mt-1 text-sm font-medium text-slate-100">{r.title}</p>
+                  <p className="mt-1 text-sm font-medium text-[#0F0E0D]">{r.title}</p>
                   <div className="mt-1 flex items-center gap-2 text-xs">
                     <StatusText status={r.status} />
                   </div>
@@ -125,21 +125,21 @@ export function EvidenceVaultView({
 
         {/* Right: Highlighted Original Request + Quote Editor */}
         <div className="lg:col-span-7 space-y-5">
-          <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5">
+          <div className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-lg p-5">
             <div className="flex items-center justify-between mb-3">
-              <h2 className="text-sm font-semibold text-slate-100">Original Request (Highlighted Match)</h2>
+              <h2 className="text-sm font-semibold text-[#0F0E0D]">Original Request (Highlighted Match)</h2>
               {selectedReq && selectedReq.sourceStart !== null && (
-                <span className="font-mono text-xs text-[#22D3EE] tabular-nums">
+                <span className="font-mono text-xs text-[#0F0E0D] tabular-nums">
                   Offset {selectedReq.sourceStart}–{selectedReq.sourceEnd}
                 </span>
               )}
             </div>
-            <div className="p-4 bg-[#07090F] border border-[#1F293D] rounded-md text-sm leading-7 text-slate-200 whitespace-pre-wrap">
+            <div className="p-4 bg-[#F7F6F3] border border-[#E6E2DA] rounded-md text-sm leading-7 text-[#0F0E0D] whitespace-pre-wrap">
               {highlightedParts.map((part, i) =>
                 part.highlighted ? (
                   <mark
                     key={i}
-                    className="bg-[#22D3EE]/25 text-[#F1F5F9] rounded px-1 py-0.5 ring-1 ring-[#22D3EE]/50"
+                    className="bg-[#0F0E0D]/25 text-[#F1F5F9] rounded px-1 py-0.5 ring-1 ring-[#0F0E0D]/50"
                   >
                     {part.text}
                   </mark>
@@ -150,9 +150,9 @@ export function EvidenceVaultView({
             </div>
 
             {selectedReq && (
-              <div className="mt-4 pt-4 border-t border-[#1F293D] space-y-3">
+              <div className="mt-4 pt-4 border-t border-[#E6E2DA] space-y-3">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-slate-300">Manual Quote Correction ({selectedReq.id})</span>
+                  <span className="font-medium text-[#4F4B45]">Manual Quote Correction ({selectedReq.id})</span>
                   <VerificationText state={selectedReq.verificationState} />
                 </div>
                 <textarea
@@ -160,18 +160,18 @@ export function EvidenceVaultView({
                   onChange={(e) => onUpdateRequirement(selectedReq.id, { evidenceQuote: e.target.value })}
                   rows={2}
                   placeholder="Copy an exact phrase from the original request above..."
-                  className="w-full px-3 py-2 text-xs bg-[#07090F] border border-[#1F293D] rounded-md text-slate-100 focus:border-[#22D3EE]"
+                  className="w-full px-3 py-2 text-xs bg-[#F7F6F3] border border-[#E6E2DA] rounded-md text-[#0F0E0D] focus:border-[#0F0E0D]"
                 />
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-[#767169]">
                   {verifyQuoteInSource(project.originalRequest, selectedReq.evidenceQuote).explanation}
                 </p>
 
                 {selectedReq.vagueTerms.length > 0 && (
                   <div className="pt-2 space-y-1.5">
-                    <p className="text-xs font-medium text-amber-400">Flagged Vague Wording</p>
+                    <p className="text-xs font-medium text-[#854D0E]">Flagged Vague Wording</p>
                     {selectedReq.vagueTerms.map((term) => (
-                      <p key={term} className="text-xs text-slate-300">
-                        <span className="font-mono text-amber-300">{term}</span>: {VAGUE_TERMS_DICTIONARY[term] || 'Ambiguous wording requires concrete definition.'}
+                      <p key={term} className="text-xs text-[#4F4B45]">
+                        <span className="font-mono text-[#854D0E]">{term}</span>: {VAGUE_TERMS_DICTIONARY[term] || 'Ambiguous wording requires concrete definition.'}
                       </p>
                     ))}
                   </div>
@@ -181,11 +181,11 @@ export function EvidenceVaultView({
           </div>
 
           {/* Copyable Client Clarification Questions */}
-          <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5">
+          <div className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-lg p-5">
             <div className="flex items-center justify-between gap-3 mb-3">
               <div>
-                <h2 className="text-sm font-semibold text-slate-100">Prioritized Questions for Client</h2>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <h2 className="text-sm font-semibold text-[#0F0E0D]">Prioritized Questions for Client</h2>
+                <p className="text-xs text-[#767169] mt-0.5">
                   Copy and send directly before committing to development.
                 </p>
               </div>
@@ -193,19 +193,19 @@ export function EvidenceVaultView({
                 type="button"
                 disabled={prioritizedQuestions.length === 0}
                 onClick={handleCopyQuestions}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#22D3EE] border border-[#22D3EE]/40 rounded-md hover:bg-[#22D3EE]/10 disabled:opacity-50 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F0E0D] border border-[#0F0E0D] rounded-md hover:bg-[#F2F0EB] disabled:opacity-50 whitespace-nowrap"
               >
                 {copiedQuestions ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 {copiedQuestions ? 'Copied' : 'Copy List'}
               </button>
             </div>
             {prioritizedQuestions.length === 0 ? (
-              <p className="text-xs text-slate-400">No open clarification questions remain.</p>
+              <p className="text-xs text-[#767169]">No open clarification questions remain.</p>
             ) : (
-              <ol className="space-y-2.5 text-xs text-slate-200 list-decimal list-inside">
+              <ol className="space-y-2.5 text-xs text-[#0F0E0D] list-decimal list-inside">
                 {prioritizedQuestions.map((q) => (
                   <li key={q.id} className="leading-relaxed">
-                    <span className="font-mono text-slate-400 mr-1.5">[{q.status}]</span>
+                    <span className="font-mono text-[#767169] mr-1.5">[{q.status}]</span>
                     {q.question}
                   </li>
                 ))}

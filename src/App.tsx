@@ -1,6 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
+  Bot,
   CheckSquare,
+  Compass,
   Download,
   FileSearch,
   FileText,
@@ -8,6 +10,7 @@ import {
   Home,
   LayoutDashboard,
   Link2,
+  Loader2,
   Menu,
   MessageSquare,
   Plus,
@@ -15,6 +18,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sliders,
+  Sparkles,
   User,
   X,
 } from 'lucide-react';
@@ -22,6 +26,7 @@ import type {
   AcceptanceCriterion,
   AppView,
   ChangeProposal,
+  CopilotMessage,
   DevelopmentTask,
   ImplementationEvidence,
   ImplementationEvidenceStatus,
@@ -47,6 +52,10 @@ import {
   verifyQuoteInSource,
 } from './engine/deterministic';
 import {
+  answerCopilotDeterministic,
+  retrieveRelevantContext,
+} from './engine/context';
+import {
   clearAllLocalData,
   loadProjects,
   loadSettings,
@@ -58,38 +67,59 @@ import {
 import {
   apiAnalyzeImpact,
   apiAnalyzeRequest,
+  apiAskAssistant,
   apiDeleteProject,
+  apiFetchMe,
   apiFetchPublicReview,
+  apiGenerateArchitecture,
   apiGenerateBlueprint,
   apiGenerateCriteria,
   apiGenerateScenarios,
+  apiInferDomain,
   apiListProjects,
   apiLogout,
+  apiPostPublicReviewComment,
+  apiPostPublicReviewDecision,
+  apiRegenerateBlueprintSection,
   apiSaveProject,
   fetchServerHealth,
   type AuthUser,
   type ServerHealth,
 } from './services/api';
 import {
-  CreateProjectModal,
   ToastStack,
-  type NewProjectDraft,
   type ToastMessage,
 } from './components/shared/UiPrimitives';
 import { OverviewView } from './components/views/OverviewView';
-import { DashboardView } from './components/views/DashboardView';
 import { WorkspaceView } from './components/views/WorkspaceView';
 import { EvidenceVaultView } from './components/views/EvidenceVaultView';
 import { ScenarioSimulatorView } from './components/views/ScenarioSimulatorView';
 import { AcceptanceCriteriaView } from './components/views/AcceptanceCriteriaView';
-import { ProofChainView } from './components/views/ProofChainView';
 import { AuthModal } from './components/views/AuthModal';
-import { ImpactGraphView } from './components/views/ImpactGraphView';
 import { RisksView } from './components/views/RisksView';
 import { ClientReviewView } from './components/views/ClientReviewView';
-import { BlueprintView } from './components/views/BlueprintView';
-import { ValidationEvalView } from './components/views/ValidationEvalView';
+import { BlueprintView, type RegenerableBlueprintSection } from './components/views/BlueprintView';
 import { ExportsView, SettingsView } from './components/views/ExportsSettingsView';
+import { UniversalIntakeModal, type UniversalProjectDraft } from './components/views/UniversalIntakeModal';
+
+const DashboardView = lazy(() =>
+  import('./components/views/DashboardView').then((m) => ({ default: m.DashboardView }))
+);
+const ProofChainView = lazy(() =>
+  import('./components/views/ProofChainView').then((m) => ({ default: m.ProofChainView }))
+);
+const ImpactGraphView = lazy(() =>
+  import('./components/views/ImpactGraphView').then((m) => ({ default: m.ImpactGraphView }))
+);
+const ValidationEvalView = lazy(() =>
+  import('./components/views/ValidationEvalView').then((m) => ({ default: m.ValidationEvalView }))
+);
+const ArchitectureView = lazy(() =>
+  import('./components/views/ArchitectureView').then((m) => ({ default: m.ArchitectureView }))
+);
+const CopilotView = lazy(() =>
+  import('./components/views/CopilotView').then((m) => ({ default: m.CopilotView }))
+);
 
 const NAV_GROUPS: Array<{
   title: string;
@@ -100,6 +130,7 @@ const NAV_GROUPS: Array<{
     items: [
       { id: 'overview', label: 'Home', icon: Home },
       { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+      { id: 'copilot', label: 'Project Copilot', icon: Bot },
     ],
   },
   {
@@ -109,6 +140,7 @@ const NAV_GROUPS: Array<{
       { id: 'evidence', label: 'Evidence Vault', icon: FileSearch },
       { id: 'scenarios', label: 'Scenarios', icon: Sliders },
       { id: 'criteria', label: 'Testability', icon: CheckSquare },
+      { id: 'architecture', label: 'Domain & Arch', icon: Compass },
     ],
   },
   {
@@ -175,6 +207,8 @@ export default function App() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [publicReviewToken, setPublicReviewToken] = useState<string | null>(null);
+  const [busySection, setBusySection] = useState<string | null>(null);
 
   const notify = (text: string, tone: ToastMessage['tone'] = 'info') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -193,14 +227,32 @@ export default function App() {
     saveSettings(settings);
   }, [settings]);
 
-  // Fetch server health status & check ?review=<token> link (server first, local demo fallback)
+  // Fetch server health, restore HttpOnly cookie session, & check ?review=<token> link
   useEffect(() => {
     fetchServerHealth().then(setHealth);
+
+    // Restore persisted cookie session automatically on refresh
+    apiFetchMe('')
+      .then(async (data) => {
+        if (data?.user) {
+          setAuthUser(data.user);
+          const { projects: serverProjects } = await apiListProjects('').catch(() => ({ projects: [] as Project[] }));
+          if (serverProjects.length > 0) {
+            setProjects((prev) => {
+              const serverIds = new Set(serverProjects.map((sp) => sp.id));
+              return [...serverProjects, ...prev.filter((lp) => !serverIds.has(lp.id))];
+            });
+          }
+        }
+      })
+      .catch(() => {});
+
     const params = new URLSearchParams(window.location.search);
     const reviewToken = params.get('review');
     if (reviewToken) {
       apiFetchPublicReview(reviewToken)
         .then(({ project: pub }) => {
+          setPublicReviewToken(reviewToken);
           const hydrated: Project = {
             id: pub.id,
             name: pub.name,
@@ -235,7 +287,7 @@ export default function App() {
           setProjects((prev) => (prev.some((p) => p.id === hydrated.id) ? prev.map((p) => (p.id === hydrated.id ? { ...p, ...hydrated } : p)) : [hydrated, ...prev]));
           setSettings((s) => ({ ...s, activeProjectId: hydrated.id }));
           setActiveView('client-review');
-          notify(`Loaded shared review link for "${pub.name}".`, 'info');
+          notify(`Loaded live shared review link for "${pub.name}".`, 'info');
         })
         .catch(() => {
           const matched = projects.find((p) => p.reviewToken === reviewToken);
@@ -257,8 +309,8 @@ export default function App() {
       prev.map((p) => {
         if (p.id !== id) return p;
         const next = { ...updater(p), updatedAt: new Date().toISOString() };
-        if (authToken && !next.isDemo) {
-          apiSaveProject(authToken, next).catch((err) => {
+        if ((authToken || authUser) && !next.isDemo) {
+          apiSaveProject(authToken || '', next).catch((err) => {
             notify(err instanceof Error ? `Server sync failed: ${err.message}` : 'Server sync failed.', 'error');
           });
         }
@@ -323,8 +375,8 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
-  /* ── Project CRUD ── */
-  const handleCreateProject = (draft: NewProjectDraft) => {
+  /* ── Universal Project Creation (with uploaded docs & customer mode) ── */
+  const handleCreateProject = (draft: UniversalProjectDraft) => {
     const now = new Date().toISOString();
     const id = `proj-${Date.now()}`;
     const analyzed = analyzeRequestDeterministic(draft.originalRequest);
@@ -349,12 +401,24 @@ export default function App() {
       acceptanceCriteria: analyzed.acceptanceCriteria,
       risks: analyzed.risks,
       dependencies: analyzed.dependencies,
+      tasks: [],
+      implementationEvidence: [],
       changeProposals: [],
       decisions: [],
       comments: [],
+      intake: {
+        problemStatement: draft.problemStatement,
+        targetCustomers: draft.targetCustomers,
+        expectedOutcomes: draft.expectedOutcomes,
+        referenceLinks: draft.referenceLinks,
+        mode: 'customer',
+      },
+      documents: draft.documents,
+      copilotHistory: [],
+      blueprintApprovedSections: [],
       blueprint: {
         ...analyzed.blueprint,
-        overview: `${draft.name} — Initial deterministic pass generated on creation. Click "Analyze with Gemini" for deeper language extraction.`,
+        overview: `${draft.name} — Initial deterministic pass generated on creation. Click "Analyze with Gemini" to include uploaded documents and deeper extraction.`,
       },
       versions: [],
       createdAt: now,
@@ -365,7 +429,7 @@ export default function App() {
         id: 'VER-001',
         versionNumber: 1,
         label: 'Initial Project Created',
-        reason: 'Initial deterministic scan from verbatim client request.',
+        reason: `Initial deterministic scan (${draft.documents.length} uploaded doc(s) attached).`,
         snapshot: snapshotOf(created),
         createdAt: now,
       },
@@ -374,7 +438,15 @@ export default function App() {
     setSettings((s) => ({ ...s, activeProjectId: created.id }));
     setShowNewModal(false);
     setActiveView('workspace');
-    notify(`Created "${created.name}" with initial deterministic scan.`, 'success');
+    if (authUser) {
+      apiSaveProject(authToken || '', created).catch(() => {});
+    }
+    notify(
+      draft.documents.length > 0
+        ? `Created "${created.name}" with ${draft.documents.length} parsed source doc(s)!`
+        : `Created "${created.name}" with initial deterministic scan.`,
+      'success'
+    );
   };
 
   const handleQuickCreateProject = (draft: { name: string; originalRequest: string }) => {
@@ -383,11 +455,16 @@ export default function App() {
       category: 'Client Brief',
       clientName: 'Client',
       description: draft.originalRequest.slice(0, 140),
+      problemStatement: '',
+      targetCustomers: '',
+      expectedOutcomes: '',
       expectedDeadline: 'To be confirmed',
       budgetRange: 'To be confirmed',
       preferredTech: 'To be confirmed',
       complexity: 'Medium',
       originalRequest: draft.originalRequest,
+      referenceLinks: [],
+      documents: [],
     });
   };
 
@@ -460,7 +537,8 @@ export default function App() {
         return;
       }
 
-      const apiRes = await apiAnalyzeRequest(activeProject.name, activeProject.originalRequest);
+      const { contextText } = retrieveRelevantContext(activeProject, activeProject.originalRequest);
+      const apiRes = await apiAnalyzeRequest(activeProject.name, activeProject.originalRequest, contextText);
       // Enforce deterministic quote verification on every AI-returned requirement!
       const verifiedReqs: Requirement[] = apiRes.requirements.map((item, idx) => {
         const v = verifyQuoteInSource(activeProject.originalRequest, item.evidenceQuote);
@@ -1125,31 +1203,229 @@ export default function App() {
     }
   };
 
+  /* ── BuildSignal 2.0 Domain, Architecture, Copilot & Section Regen ── */
+  const handleInferDomain = async (userCorrectedDomain?: string) => {
+    if (!activeProject) return;
+    setBusyTask('domain');
+    try {
+      const { contextText } = retrieveRelevantContext(activeProject, userCorrectedDomain || activeProject.originalRequest);
+      const res = await apiInferDomain({
+        projectName: activeProject.name,
+        description: activeProject.description,
+        originalRequest: activeProject.originalRequest,
+        projectContext: contextText,
+        userCorrectedDomain,
+      });
+      updateProject(activeProject.id, (p) => ({
+        ...p,
+        category: res.domain,
+        domainIntel: {
+          industry: res.industry,
+          domain: res.domain,
+          projectCategory: res.projectCategory,
+          stakeholders: res.stakeholders,
+          userRoles: res.userRoles,
+          businessObjectives: res.businessObjectives,
+          operationalConstraints: res.operationalConstraints,
+          likelyWorkflows: res.likelyWorkflows,
+          domainRisks: res.domainRisks,
+          technicalRecommendations: res.technicalRecommendations,
+          confidence: res.confidence,
+          userCorrected: Boolean(userCorrectedDomain),
+          source: 'gemini',
+          updatedAt: new Date().toISOString(),
+        },
+      }));
+      notify(
+        userCorrectedDomain
+          ? `Domain updated to "${res.domain}" and re-analyzed.`
+          : `Detected domain: ${res.industry} — ${res.domain}.`,
+        'success'
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Domain inference failed.', 'error');
+    } finally {
+      setBusyTask(null);
+    }
+  };
+
+  const handleGenerateArchitecture = async () => {
+    if (!activeProject) return;
+    setBusyTask('architecture');
+    try {
+      const { contextText } = retrieveRelevantContext(activeProject, activeProject.name);
+      const res = await apiGenerateArchitecture({
+        projectName: activeProject.name,
+        projectContext: contextText,
+        preferredTech: activeProject.preferredTech,
+      });
+      updateProject(activeProject.id, (p) => ({
+        ...p,
+        architecture: {
+          overview: res.overview,
+          recommendedStack: res.recommendedStack,
+          options: res.options,
+          databaseEntities: res.databaseEntities,
+          apiBoundaries: res.apiBoundaries,
+          scalabilityNotes: res.scalabilityNotes,
+          securityNotes: res.securityNotes,
+          generatedAt: new Date().toISOString(),
+          source: 'gemini',
+          modelLabel: res.model,
+        },
+      }));
+      notify('Architecture options generated from live project context.', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Architecture generation failed.', 'error');
+    } finally {
+      setBusyTask(null);
+    }
+  };
+
+  const handleAskCopilot = async (question: string, mode: 'gemini' | 'local') => {
+    if (!activeProject) return;
+    const userMsg: CopilotMessage = {
+      id: `COP-U-${Date.now()}`,
+      role: 'user',
+      content: question,
+      citedIds: [],
+      suggestedNextActions: [],
+      createdAt: new Date().toISOString(),
+      source: 'user',
+    };
+    updateProject(activeProject.id, (p) => ({
+      ...p,
+      copilotHistory: [...(p.copilotHistory || []), userMsg],
+    }));
+
+    setBusyTask('copilot');
+    try {
+      if (mode === 'local' || !settings.aiConsentGranted || settings.preferDemoMode) {
+        const local = answerCopilotDeterministic(activeProject, question);
+        const reply: CopilotMessage = {
+          id: `COP-A-${Date.now()}`,
+          role: 'assistant',
+          content: local.answer,
+          citedIds: local.citedIds,
+          suggestedNextActions: local.suggestedNextActions,
+          createdAt: new Date().toISOString(),
+          source: 'deterministic-local',
+        };
+        updateProject(activeProject.id, (p) => ({
+          ...p,
+          copilotHistory: [...(p.copilotHistory || []), reply],
+        }));
+        return;
+      }
+
+      const { contextText } = retrieveRelevantContext(activeProject, question, 7500);
+      const res = await apiAskAssistant({
+        projectName: activeProject.name,
+        question,
+        projectContext: contextText,
+      });
+      const reply: CopilotMessage = {
+        id: `COP-A-${Date.now()}`,
+        role: 'assistant',
+        content: res.answer,
+        citedIds: res.citedIds,
+        suggestedNextActions: res.suggestedNextActions,
+        createdAt: new Date().toISOString(),
+        source: 'gemini',
+      };
+      updateProject(activeProject.id, (p) => ({
+        ...p,
+        copilotHistory: [...(p.copilotHistory || []), reply],
+      }));
+    } catch (err) {
+      const local = answerCopilotDeterministic(activeProject, question);
+      const fallbackReply: CopilotMessage = {
+        id: `COP-A-${Date.now()}`,
+        role: 'assistant',
+        content: `Gemini error (${err instanceof Error ? err.message : 'unavailable'}). Showing honest deterministic local lookup instead:\n\n${local.answer}`,
+        citedIds: local.citedIds,
+        suggestedNextActions: local.suggestedNextActions,
+        createdAt: new Date().toISOString(),
+        source: 'deterministic-local',
+      };
+      updateProject(activeProject.id, (p) => ({
+        ...p,
+        copilotHistory: [...(p.copilotHistory || []), fallbackReply],
+      }));
+    } finally {
+      setBusyTask(null);
+    }
+  };
+
+  const handleRegenerateBlueprintSection = async (section: RegenerableBlueprintSection) => {
+    if (!activeProject || !activeProject.blueprint) return;
+    if ((activeProject.blueprintApprovedSections || []).includes(section)) {
+      notify(`Unlock "${section}" before regenerating.`, 'info');
+      return;
+    }
+    setBusySection(section);
+    try {
+      const { contextText } = retrieveRelevantContext(activeProject, section);
+      const res = await apiRegenerateBlueprintSection({
+        projectName: activeProject.name,
+        section,
+        projectContext: contextText,
+      });
+      updateProject(activeProject.id, (p) => {
+        if (!p.blueprint) return p;
+        const nextBp: ProjectBlueprint = { ...p.blueprint, generatedAt: new Date().toISOString() };
+        if (section === 'overview' && res.textValue) nextBp.overview = res.textValue;
+        else if (section === 'businessObjective' && res.textValue) nextBp.businessObjective = res.textValue;
+        else if (Array.isArray(res.listValue)) {
+          (nextBp as unknown as Record<string, unknown>)[section] = res.listValue;
+        }
+        return { ...p, blueprint: nextBp };
+      });
+      notify(`Regenerated "${section}" section via Gemini.`, 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Section regeneration failed.', 'error');
+    } finally {
+      setBusySection(null);
+    }
+  };
+
   const activeReadiness = useMemo(() => calculateReadiness(activeProject), [activeProject]);
 
   const currentNavLabel =
     NAV_GROUPS.flatMap((g) => g.items).find((i) => i.id === activeView)?.label || 'Home';
 
   const SidebarContent = (
-    <div className="flex flex-col h-full bg-[#101626] border-r border-[#1E2A42]">
-      <div className="h-14 px-5 flex items-center border-b border-[#1E2A42] shrink-0">
+    <div className="flex flex-col h-full glass-sidebar">
+      <div className="h-14 px-5 flex items-center gap-2.5 border-b border-[#E6E2DA]/80 shrink-0">
         <button
           type="button"
           onClick={() => navigate('overview')}
-          className="font-display text-base font-bold tracking-tight text-slate-100 hover:text-sky-300 transition-colors whitespace-nowrap"
+          className="inline-flex items-center gap-2.5 font-display text-base font-extrabold tracking-tight text-[#0F0E0D] hover:text-[#DF691B] transition-colors whitespace-nowrap"
         >
+          <span className="jewel-badge w-7.5 h-7.5 rounded-xl text-white inline-flex items-center justify-center wiggle-hover">
+            <Sparkles className="w-4 h-4 relative z-10 text-[#F4A236]" />
+          </span>
           BuildSignal
         </button>
       </div>
 
       {/* Active Project Selector */}
-      <div className="p-3 border-b border-[#1E2A42]">
-        <label className="block text-[11px] font-medium text-slate-400 px-1 mb-1">Active Project</label>
+      <div className="p-3 border-b border-[#E6E2DA]/75 bg-[#F8F7F3]/60">
+        <div className="flex items-center justify-between px-1 mb-1.5">
+          <label className="text-[11px] font-semibold text-[#4F4B45]">Active Project</label>
+          <span
+            className={`text-[10px] font-bold tracking-wide ${
+              activeProject.isDemo ? 'text-[#B45309]' : 'text-[#0F0E0D]'
+            }`}
+          >
+            {activeProject.isDemo ? 'DEMO' : 'CUSTOMER'}
+          </span>
+        </div>
         <select
           aria-label="Select active project"
           value={activeProject.id}
           onChange={(e) => selectProject(e.target.value)}
-          className="w-full px-2.5 py-1.5 text-xs bg-[#080B14] border border-[#1E2A42] rounded-md text-slate-100 focus:border-sky-400"
+          className="w-full px-2.5 py-1.5 text-xs font-semibold bg-white border border-[#DCD6CC] rounded-xl text-[#0F0E0D] shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_2px_8px_-4px_rgba(15,14,13,0.08)]"
         >
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
@@ -1157,13 +1433,13 @@ export default function App() {
             </option>
           ))}
         </select>
-        <div className="mt-2 px-1 flex items-center justify-between text-[11px] font-mono text-slate-400 tabular-nums">
+        <div className="mt-2.5 px-1 flex items-center justify-between text-[11px] font-mono font-semibold text-[#4F4B45] tabular-nums">
           <span>Readiness {activeReadiness.overallScore}/100</span>
           <span>v{activeProject.currentVersion}</span>
         </div>
-        <div className="mt-1.5 mx-1 h-1 rounded-full bg-[#080B14] overflow-hidden">
+        <div className="mt-1.5 mx-1 h-1.5 rounded-full progress-gloss-track overflow-hidden">
           <div
-            className="h-full w-full progress-bar-fill rounded-full bg-sky-400"
+            className="h-full w-full progress-bar-fill rounded-full bg-gradient-to-r from-[#DF691B] to-[#F4A236]"
             style={{ transform: `scaleX(${Math.max(0.04, activeReadiness.overallScore / 100)})` }}
           />
         </div>
@@ -1173,7 +1449,7 @@ export default function App() {
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5" aria-label="Main navigation">
         {NAV_GROUPS.map((group) => (
           <div key={group.title}>
-            <p className="px-2.5 mb-1.5 text-[11px] font-medium text-slate-500">{group.title}</p>
+            <p className="px-2.5 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#767169]">{group.title}</p>
             <div className="space-y-0.5">
               {group.items.map((item) => {
                 const Icon = item.icon;
@@ -1183,13 +1459,13 @@ export default function App() {
                     key={item.id}
                     type="button"
                     onClick={() => navigate(item.id)}
-                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-lg transition-all duration-150 whitespace-nowrap ${
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs font-semibold rounded-xl transition-all duration-150 whitespace-nowrap ${
                       active
-                        ? 'bg-[#172035] text-sky-300'
-                        : 'text-slate-300 hover:bg-[#172035]/60 hover:text-slate-100 hover:translate-x-0.5'
+                        ? 'nav-item-gloss text-white'
+                        : 'text-[#4F4B45] border border-transparent hover:bg-black/[0.04] hover:text-[#0F0E0D] hover:translate-x-0.5'
                     }`}
                   >
-                    <Icon className="w-4 h-4 shrink-0" />
+                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#F4A236]' : 'text-[#767169]'}`} />
                     <span className="truncate">{item.label}</span>
                   </button>
                 );
@@ -1202,21 +1478,28 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen bg-transparent text-[#F1F5F9] flex">
+    <div className="relative min-h-screen bg-transparent text-[#0F0E0D] flex">
+      {/* Ambient Refractive Light Layer */}
+      <div className="ambient-canvas no-print" aria-hidden="true">
+        <div className="ambient-orb ambient-orb-emerald" />
+        <div className="ambient-orb ambient-orb-gold" />
+        <div className="ambient-orb ambient-orb-mint" />
+      </div>
+
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-[240px] shrink-0 sticky top-0 h-screen no-print">
+      <aside className="hidden lg:block w-[248px] shrink-0 sticky top-0 h-screen no-print">
         {SidebarContent}
       </aside>
 
       {/* Mobile Navigation Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-40 lg:hidden flex no-print">
-          <div className="fixed inset-0 bg-black/70" onClick={() => setMobileMenuOpen(false)} />
+          <div className="fixed inset-0 bg-[#0F0E0D]/40 backdrop-blur-md" onClick={() => setMobileMenuOpen(false)} />
           <div className="relative w-64 max-w-[82vw] h-full z-50">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(false)}
-              className="absolute top-3.5 right-3 p-1.5 text-slate-400 hover:text-white"
+              className="absolute top-3.5 right-3 p-1.5 text-[#4F4B45] hover:text-[#0F0E0D]"
               aria-label="Close navigation menu"
             >
               <X className="w-4 h-4" />
@@ -1228,37 +1511,37 @@ export default function App() {
 
       {/* Main Content Shell */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Clean Single-Row Top Header */}
-        <header className="sticky top-0 z-30 h-14 bg-[#080B14]/88 backdrop-blur-md border-b border-[#1E2A42] px-4 lg:px-8 flex items-center justify-between gap-4 no-print">
+        {/* Floating Luminous Top Header */}
+        <header className="sticky top-0 z-30 h-14 glass-header px-4 lg:px-8 flex items-center justify-between gap-4 no-print">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-2 text-slate-300 hover:text-white rounded-md"
+              className="lg:hidden p-2 -ml-2 text-[#4F4B45] hover:text-[#0F0E0D] rounded-lg"
               aria-label="Open navigation menu"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-2 text-xs text-slate-400 min-w-0">
-              <span className="hidden sm:inline truncate max-w-[200px]">{activeProject.name}</span>
-              <span className="hidden sm:inline text-slate-600">/</span>
-              <span className="text-slate-100 font-medium whitespace-nowrap">{currentNavLabel}</span>
+            <div className="flex items-center gap-2 text-xs text-[#767169] min-w-0">
+              <span className="hidden sm:inline truncate max-w-[220px] font-medium">{activeProject.name}</span>
+              <span className="hidden sm:inline text-[#D2CCC1]">/</span>
+              <span className="text-[#0F0E0D] font-bold whitespace-nowrap">{currentNavLabel}</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => setShowAuthModal(true)}
-              className="btn-spring inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 border border-[#1E2A42] bg-[#101626] rounded-lg hover:border-sky-400/50 hover:text-white whitespace-nowrap"
+              className="btn-gloss-glass inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full whitespace-nowrap"
             >
-              <User className="w-3.5 h-3.5 text-sky-300" />
+              <User className="w-3.5 h-3.5 text-[#0F0E0D]" />
               <span className="hidden sm:inline">{authUser ? authUser.displayName : 'Account'}</span>
             </button>
             <button
               type="button"
               onClick={() => setShowNewModal(true)}
-              className="btn-spring inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-sky-400 text-slate-950 rounded-lg hover:bg-sky-300 whitespace-nowrap shrink-0"
+              className="btn-obsidian inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold rounded-full whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               New Project
@@ -1268,233 +1551,318 @@ export default function App() {
 
         {/* Main Viewport */}
         <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8">
-          {activeView === 'overview' && (
-            <OverviewView
-              projects={projects}
-              activeProject={activeProject}
-              geminiConfigured={health.geminiConfigured}
-              onSelectProject={selectProject}
-              onNavigate={navigate}
-              onOpenNewProject={() => setShowNewModal(true)}
-              onQuickCreateProject={handleQuickCreateProject}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="flex items-center justify-center py-20 text-sm text-[#1F7A53] gap-2">
+                <Loader2 className="w-5 h-5 animate-spin" /> Loading workspace view...
+              </div>
+            }
+          >
+            {activeView === 'overview' && (
+              <OverviewView
+                projects={projects}
+                activeProject={activeProject}
+                geminiConfigured={health.geminiConfigured}
+                onSelectProject={selectProject}
+                onNavigate={navigate}
+                onOpenNewProject={() => setShowNewModal(true)}
+                onQuickCreateProject={handleQuickCreateProject}
+              />
+            )}
 
-          {activeView === 'dashboard' && (
-            <DashboardView
-              projects={projects}
-              activeProjectId={activeProject.id}
-              onSelectProject={selectProject}
-              onDuplicateProject={handleDuplicateProject}
-              onDeleteProject={handleDeleteProject}
-              onOpenNewProject={() => setShowNewModal(true)}
-              onNavigate={navigate}
-            />
-          )}
+            {activeView === 'dashboard' && (
+              <DashboardView
+                projects={projects}
+                activeProjectId={activeProject.id}
+                onSelectProject={selectProject}
+                onDuplicateProject={handleDuplicateProject}
+                onDeleteProject={handleDeleteProject}
+                onOpenNewProject={() => setShowNewModal(true)}
+                onNavigate={navigate}
+              />
+            )}
 
-          {activeView === 'workspace' && (
-            <WorkspaceView
-              project={activeProject}
-              isAnalyzing={busyTask === 'analyze'}
-              geminiConfigured={health.geminiConfigured}
-              aiConsentGranted={settings.aiConsentGranted}
-              onUpdateRequestText={(text) =>
-                updateProject(activeProject.id, (p) => ({
-                  ...p,
-                  originalRequest: text,
-                  requirements: p.requirements.map((r) => {
-                    const v = verifyQuoteInSource(text, r.evidenceQuote);
-                    return { ...r, sourceStart: v.start, sourceEnd: v.end, verificationState: v.state };
-                  }),
-                }))
-              }
-              onRunAnalysis={handleRunAnalysis}
-              onUpdateRequirement={handleUpdateRequirement}
-              onAddRequirement={handleAddRequirement}
-              onDeleteRequirement={handleDeleteRequirement}
-            />
-          )}
+            {activeView === 'copilot' && (
+              <CopilotView
+                project={activeProject}
+                isBusy={busyTask === 'copilot'}
+                geminiConfigured={health.geminiConfigured}
+                onAsk={handleAskCopilot}
+                onClearHistory={() => {
+                  updateProject(activeProject.id, (p) => ({ ...p, copilotHistory: [] }));
+                  notify('Cleared Copilot conversation history.', 'info');
+                }}
+              />
+            )}
 
-          {activeView === 'evidence' && (
-            <EvidenceVaultView
-              project={activeProject}
-              onUpdateRequirement={handleUpdateRequirement}
-              onNotify={notify}
-            />
-          )}
+            {activeView === 'architecture' && (
+              <ArchitectureView
+                project={activeProject}
+                isBusyDomain={busyTask === 'domain'}
+                isBusyArch={busyTask === 'architecture'}
+                geminiConfigured={health.geminiConfigured}
+                onInferDomain={handleInferDomain}
+                onGenerateArchitecture={handleGenerateArchitecture}
+              />
+            )}
 
-          {activeView === 'scenarios' && (
-            <ScenarioSimulatorView
-              project={activeProject}
-              isGenerating={busyTask === 'scenario'}
-              onSelectOption={(sid, oid) => handleSelectScenarioOption(sid, oid, 'Builder')}
-              onToggleClarification={(sid, flag) =>
-                updateProject(activeProject.id, (p) => ({
-                  ...p,
-                  scenarioGroups: p.scenarioGroups.map((s) =>
-                    s.id === sid ? { ...s, requiresClientClarification: flag } : s
-                  ),
-                }))
-              }
-              onGenerateScenarioForReq={handleGenerateScenarioForReq}
-            />
-          )}
+            {activeView === 'workspace' && (
+              <WorkspaceView
+                project={activeProject}
+                isAnalyzing={busyTask === 'analyze'}
+                geminiConfigured={health.geminiConfigured}
+                aiConsentGranted={settings.aiConsentGranted}
+                onUpdateRequestText={(text) =>
+                  updateProject(activeProject.id, (p) => ({
+                    ...p,
+                    originalRequest: text,
+                    requirements: p.requirements.map((r) => {
+                      const v = verifyQuoteInSource(text, r.evidenceQuote);
+                      return { ...r, sourceStart: v.start, sourceEnd: v.end, verificationState: v.state };
+                    }),
+                  }))
+                }
+                onRunAnalysis={handleRunAnalysis}
+                onUpdateRequirement={handleUpdateRequirement}
+                onAddRequirement={handleAddRequirement}
+                onDeleteRequirement={handleDeleteRequirement}
+              />
+            )}
 
-          {activeView === 'criteria' && (
-            <AcceptanceCriteriaView
-              project={activeProject}
-              isGenerating={busyTask === 'criteria'}
-              onUpdateCriterion={handleUpdateCriterion}
-              onAddCriterion={handleAddCriterion}
-              onDeleteCriterion={(id) => {
-                updateProject(activeProject.id, (p) => ({
-                  ...p,
-                  acceptanceCriteria: p.acceptanceCriteria.filter((c) => c.id !== id),
-                  dependencies: p.dependencies.filter((d) => d.sourceId !== id && d.targetId !== id),
-                }));
-                notify(`Removed ${id}.`, 'info');
-              }}
-              onGenerateCriteria={(rid) => handleGenerateCriteria(rid)}
-            />
-          )}
+            {activeView === 'evidence' && (
+              <EvidenceVaultView
+                project={activeProject}
+                onUpdateRequirement={handleUpdateRequirement}
+                onNotify={notify}
+              />
+            )}
 
-          {activeView === 'proofchain' && (
-            <ProofChainView
-              project={activeProject}
-              onAddTask={handleAddTask}
-              onUpdateTaskStatus={handleUpdateTaskStatus}
-              onDeleteTask={handleDeleteTask}
-              onAddEvidence={handleAddEvidence}
-              onUpdateEvidenceStatus={handleUpdateEvidenceStatus}
-              onDeleteEvidence={handleDeleteEvidence}
-              onUpdateCriterionExecution={(cid, executionStatus) =>
-                handleUpdateCriterion(cid, { executionStatus })
-              }
-              onApplyChangeProposal={handleApplyChange}
-              onRestoreVersion={(versionId) => {
-                const v = activeProject.versions.find((x) => x.id === versionId);
-                if (v) handleRestoreVersion(v.versionNumber);
-              }}
-            />
-          )}
+            {activeView === 'scenarios' && (
+              <ScenarioSimulatorView
+                project={activeProject}
+                isGenerating={busyTask === 'scenario'}
+                onSelectOption={(sid, oid) => handleSelectScenarioOption(sid, oid, 'Builder')}
+                onToggleClarification={(sid, flag) =>
+                  updateProject(activeProject.id, (p) => ({
+                    ...p,
+                    scenarioGroups: p.scenarioGroups.map((s) =>
+                      s.id === sid ? { ...s, requiresClientClarification: flag } : s
+                    ),
+                  }))
+                }
+                onGenerateScenarioForReq={handleGenerateScenarioForReq}
+              />
+            )}
 
-          {activeView === 'impact' && (
-            <ImpactGraphView
-              project={activeProject}
-              isAnalyzingImpact={busyTask === 'impact'}
-              onCreateChangeProposal={handleCreateChangeProposal}
-              onReviewChange={(cid, status) => {
-                updateProject(activeProject.id, (p) => ({
-                  ...p,
-                  changeProposals: p.changeProposals.map((c) =>
-                    c.id === cid ? { ...c, status } : c
-                  ),
-                }));
-                notify(`Updated ${cid} to ${status}.`, 'info');
-              }}
-              onApplyChange={handleApplyChange}
-              onRestoreVersion={handleRestoreVersion}
-            />
-          )}
+            {activeView === 'criteria' && (
+              <AcceptanceCriteriaView
+                project={activeProject}
+                isGenerating={busyTask === 'criteria'}
+                onUpdateCriterion={handleUpdateCriterion}
+                onAddCriterion={handleAddCriterion}
+                onDeleteCriterion={(id) => {
+                  updateProject(activeProject.id, (p) => ({
+                    ...p,
+                    acceptanceCriteria: p.acceptanceCriteria.filter((c) => c.id !== id),
+                    dependencies: p.dependencies.filter((d) => d.sourceId !== id && d.targetId !== id),
+                  }));
+                  notify(`Removed ${id}.`, 'info');
+                }}
+                onGenerateCriteria={(rid) => handleGenerateCriteria(rid)}
+              />
+            )}
 
-          {activeView === 'risks' && (
-            <RisksView
-              project={activeProject}
-              onUpdateRiskStatus={(riskId, status) =>
-                updateProject(activeProject.id, (p) => ({
-                  ...p,
-                  risks: p.risks.map((r) => (r.id === riskId ? { ...r, status } : r)),
-                }))
-              }
-              onAddRisk={(risk: Omit<RiskItem, 'id' | 'score' | 'isEstimate'>) => {
-                const { score } = calculateRiskScore(risk.severity, risk.likelihood);
-                updateProject(activeProject.id, (p) => ({
-                  ...p,
-                  risks: [
-                    ...p.risks,
-                    { ...risk, id: `RSK-${String(p.risks.length + 1).padStart(3, '0')}`, score, isEstimate: true },
-                  ],
-                }))
-                notify('Logged new risk item.', 'success');
-              }}
-            />
-          )}
+            {activeView === 'proofchain' && (
+              <ProofChainView
+                project={activeProject}
+                onAddTask={handleAddTask}
+                onUpdateTaskStatus={handleUpdateTaskStatus}
+                onDeleteTask={handleDeleteTask}
+                onAddEvidence={handleAddEvidence}
+                onUpdateEvidenceStatus={handleUpdateEvidenceStatus}
+                onDeleteEvidence={handleDeleteEvidence}
+                onUpdateCriterionExecution={(cid, executionStatus) =>
+                  handleUpdateCriterion(cid, { executionStatus })
+                }
+                onApplyChangeProposal={handleApplyChange}
+                onRestoreVersion={(versionId) => {
+                  const v = activeProject.versions.find((x) => x.id === versionId);
+                  if (v) handleRestoreVersion(v.versionNumber);
+                }}
+              />
+            )}
 
-          {activeView === 'client-review' && (
-            <ClientReviewView
-              project={activeProject}
-              onClientDecision={(reqId, approval) => {
-                handleUpdateRequirement(reqId, { clientApproval: approval });
-                notify(`Simulated client marked ${reqId} as ${approval}.`, 'success');
-              }}
-              onSelectScenario={(sid, oid) => handleSelectScenarioOption(sid, oid, 'Simulated Client')}
-              onAddComment={(message, relatedRequirementId) => {
-                updateProject(activeProject.id, (p) => ({
-                  ...p,
-                  comments: [
-                    {
-                      id: `CMT-${Date.now()}`,
-                      relatedRequirementId,
-                      authorName: p.clientName || 'Simulated Client',
-                      role: 'Simulated Client',
-                      message,
-                      createdAt: new Date().toISOString(),
-                    },
-                    ...p.comments,
-                  ],
-                }));
-                notify('Posted simulated client comment.', 'success');
-              }}
-              onNotify={notify}
-            />
-          )}
+            {activeView === 'impact' && (
+              <ImpactGraphView
+                project={activeProject}
+                isAnalyzingImpact={busyTask === 'impact'}
+                onCreateChangeProposal={handleCreateChangeProposal}
+                onReviewChange={(cid, status) => {
+                  updateProject(activeProject.id, (p) => ({
+                    ...p,
+                    changeProposals: p.changeProposals.map((c) =>
+                      c.id === cid ? { ...c, status } : c
+                    ),
+                  }));
+                  notify(`Updated ${cid} to ${status}.`, 'info');
+                }}
+                onApplyChange={handleApplyChange}
+                onRestoreVersion={handleRestoreVersion}
+              />
+            )}
 
-          {activeView === 'blueprint' && (
-            <BlueprintView
-              project={activeProject}
-              isGenerating={busyTask === 'blueprint'}
-              onRegenerate={handleRegenerateBlueprint}
-              onUpdateBlueprint={(patch) =>
-                updateProject(activeProject.id, (p) => ({
-                  ...p,
-                  blueprint: p.blueprint ? { ...p.blueprint, ...patch } : null,
-                }))
-              }
-            />
-          )}
+            {activeView === 'risks' && (
+              <RisksView
+                project={activeProject}
+                onUpdateRiskStatus={(riskId, status) =>
+                  updateProject(activeProject.id, (p) => ({
+                    ...p,
+                    risks: p.risks.map((r) => (r.id === riskId ? { ...r, status } : r)),
+                  }))
+                }
+                onAddRisk={(risk: Omit<RiskItem, 'id' | 'score' | 'isEstimate'>) => {
+                  const { score } = calculateRiskScore(risk.severity, risk.likelihood);
+                  updateProject(activeProject.id, (p) => ({
+                    ...p,
+                    risks: [
+                      ...p.risks,
+                      { ...risk, id: `RSK-${String(p.risks.length + 1).padStart(3, '0')}`, score, isEstimate: true },
+                    ],
+                  }));
+                  notify('Logged new risk item.', 'success');
+                }}
+              />
+            )}
 
-          {activeView === 'validation' && <ValidationEvalView project={activeProject} />}
+            {activeView === 'client-review' && (
+              <ClientReviewView
+                project={activeProject}
+                isPublicReviewSession={Boolean(publicReviewToken && activeProject.reviewToken === publicReviewToken)}
+                onClientDecision={async (reqId, approval) => {
+                  if (publicReviewToken && activeProject.reviewToken === publicReviewToken) {
+                    try {
+                      await apiPostPublicReviewDecision(publicReviewToken, { reqId, approval });
+                      setProjects((prev) =>
+                        prev.map((p) =>
+                          p.id !== activeProject.id
+                            ? p
+                            : {
+                                ...p,
+                                requirements: p.requirements.map((r) =>
+                                  r.id === reqId ? { ...r, clientApproval: approval } : r
+                                ),
+                              }
+                        )
+                      );
+                      notify(`Synced decision: ${reqId} marked ${approval}.`, 'success');
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Failed to sync decision to server.', 'error');
+                    }
+                    return;
+                  }
+                  handleUpdateRequirement(reqId, { clientApproval: approval });
+                  notify(`Marked ${reqId} as ${approval}.`, 'success');
+                }}
+                onSelectScenario={(sid, oid) => handleSelectScenarioOption(sid, oid, 'Simulated Client')}
+                onAddComment={async (message, relatedRequirementId, authorName) => {
+                  if (publicReviewToken && activeProject.reviewToken === publicReviewToken) {
+                    try {
+                      const { comment } = await apiPostPublicReviewComment(publicReviewToken, {
+                        authorName: authorName || activeProject.clientName || 'Client Reviewer',
+                        message,
+                        relatedRequirementId,
+                      });
+                      setProjects((prev) =>
+                        prev.map((p) =>
+                          p.id !== activeProject.id ? p : { ...p, comments: [comment, ...p.comments] }
+                        )
+                      );
+                      notify('Comment synced to the project owner’s server record.', 'success');
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Failed to post comment.', 'error');
+                    }
+                    return;
+                  }
+                  updateProject(activeProject.id, (p) => ({
+                    ...p,
+                    comments: [
+                      {
+                        id: `CMT-${Date.now()}`,
+                        relatedRequirementId,
+                        authorName: authorName || p.clientName || 'Simulated Client',
+                        role: 'Simulated Client',
+                        message,
+                        createdAt: new Date().toISOString(),
+                      },
+                      ...p.comments,
+                    ],
+                  }));
+                  notify('Posted review comment.', 'success');
+                }}
+                onNotify={notify}
+              />
+            )}
 
-          {activeView === 'exports' && <ExportsView project={activeProject} onNotify={notify} />}
+            {activeView === 'blueprint' && (
+              <BlueprintView
+                project={activeProject}
+                isGenerating={busyTask === 'blueprint'}
+                busySection={busySection}
+                onRegenerate={handleRegenerateBlueprint}
+                onRegenerateSection={handleRegenerateBlueprintSection}
+                onToggleSectionLock={(section) =>
+                  updateProject(activeProject.id, (p) => {
+                    const prev = new Set(p.blueprintApprovedSections || []);
+                    if (prev.has(section)) prev.delete(section);
+                    else prev.add(section);
+                    return { ...p, blueprintApprovedSections: Array.from(prev) };
+                  })
+                }
+                onUpdateBlueprint={(patch) =>
+                  updateProject(activeProject.id, (p) => ({
+                    ...p,
+                    blueprint: p.blueprint ? { ...p.blueprint, ...patch } : null,
+                  }))
+                }
+              />
+            )}
 
-          {activeView === 'settings' && (
-            <SettingsView
-              settings={settings}
-              health={health}
-              onUpdateSettings={(patch) => setSettings((s) => ({ ...s, ...patch }))}
-              onResetDemos={() => {
-                const fresh = resetToDemoProjects();
-                setProjects(fresh);
-                setSettings((s) => ({ ...s, activeProjectId: fresh[0].id }));
-                notify('Reset to the 3 curated judge demo projects.', 'success');
-              }}
-              onClearData={() => {
-                clearAllLocalData();
-                const fresh = resetToDemoProjects();
-                setProjects(fresh);
-                setSettings({
-                  aiConsentGranted: true,
-                  preferDemoMode: false,
-                  activeProjectId: fresh[0].id,
-                });
-                notify('Cleared browser data and restored fresh defaults.', 'info');
-              }}
-            />
-          )}
+            {activeView === 'validation' && <ValidationEvalView project={activeProject} />}
+
+            {activeView === 'exports' && <ExportsView project={activeProject} onNotify={notify} />}
+
+            {activeView === 'settings' && (
+              <SettingsView
+                settings={settings}
+                health={health}
+                authToken={authToken}
+                isSignedIn={Boolean(authUser)}
+                onUpdateSettings={(patch) => setSettings((s) => ({ ...s, ...patch }))}
+                onResetDemos={() => {
+                  const fresh = resetToDemoProjects();
+                  setProjects(fresh);
+                  setSettings((s) => ({ ...s, activeProjectId: fresh[0].id }));
+                  notify('Reset to the 4 curated demo projects.', 'success');
+                }}
+                onClearData={() => {
+                  clearAllLocalData();
+                  const fresh = resetToDemoProjects();
+                  setProjects(fresh);
+                  setSettings({
+                    aiConsentGranted: true,
+                    preferDemoMode: false,
+                    activeProjectId: fresh[0].id,
+                  });
+                  notify('Cleared browser data and restored fresh defaults.', 'info');
+                }}
+                onNotify={notify}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 
-      <CreateProjectModal
+      <UniversalIntakeModal
         open={showNewModal}
         onClose={() => setShowNewModal(false)}
         onCreate={handleCreateProject}
@@ -1505,7 +1873,7 @@ export default function App() {
         currentUser={authUser}
         onAuthenticated={handleAuthenticated}
         onSignOut={handleSignOut}
-        onImportLocalToAccount={authToken ? handleImportCurrentToServer : undefined}
+        onImportLocalToAccount={authToken || authUser ? handleImportCurrentToServer : undefined}
       />
       <ToastStack
         toasts={toasts}

@@ -1,27 +1,79 @@
 import React from 'react';
-import { Loader2, RefreshCw, Sparkles } from 'lucide-react';
+import { Loader2, Lock, RefreshCw, Sparkles, Unlock } from 'lucide-react';
 import type { Project, ProjectBlueprint } from '../../types/buildsignal';
+
+export type RegenerableBlueprintSection =
+  | 'overview'
+  | 'businessObjective'
+  | 'userPersonas'
+  | 'userStories'
+  | 'confirmedScope'
+  | 'technicalConstraints'
+  | 'proposedDecisions'
+  | 'milestones'
+  | 'outOfScope'
+  | 'outstandingQuestions';
 
 export function BlueprintView({
   project,
   isGenerating,
+  busySection,
   onRegenerate,
+  onRegenerateSection,
+  onToggleSectionLock,
   onUpdateBlueprint,
 }: {
   project: Project;
   isGenerating: boolean;
+  busySection: string | null;
   onRegenerate: (mode: 'gemini' | 'deterministic') => void;
+  onRegenerateSection: (section: RegenerableBlueprintSection) => void;
+  onToggleSectionLock: (section: string) => void;
   onUpdateBlueprint: (patch: Partial<ProjectBlueprint>) => void;
 }) {
   const bp = project.blueprint;
+  const locked = new Set(project.blueprintApprovedSections || []);
+
+  function SectionControls({ section }: { section: RegenerableBlueprintSection }) {
+    const isLocked = locked.has(section);
+    const isBusy = busySection === section;
+    return (
+      <div className="flex items-center gap-1.5 no-print">
+        <button
+          type="button"
+          onClick={() => onToggleSectionLock(section)}
+          title={isLocked ? 'Unlock section for regeneration' : 'Approve & lock section'}
+          className={`btn-spring inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md border ${
+            isLocked
+              ? 'bg-[#F2F0EB] border-[#0F0E0D]/40 text-[#0F0E0D]'
+              : 'bg-[#F7F6F3] border-[#E6E2DA] text-[#767169] hover:text-[#0F0E0D]'
+          }`}
+        >
+          {isLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+          {isLocked ? 'Approved' : 'Lock'}
+        </button>
+        <button
+          type="button"
+          disabled={isLocked || isBusy || isGenerating}
+          onClick={() => onRegenerateSection(section)}
+          title={isLocked ? 'Unlock before regenerating' : 'Regenerate only this section with Gemini'}
+          className="btn-spring inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md bg-[#FDF2E4] border border-[#F0CAA1] text-[#9A3F0B] hover:bg-[#FEF08A] disabled:opacity-40"
+        >
+          {isBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+          Regen
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 view-enter">
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-100">Project Blueprint</h1>
-          <p className="text-sm text-slate-400 mt-1">
-            Editable implementation specification strictly separating confirmed scope from proposed recommendations and unresolved questions.
+          <p className="text-xs font-semibold uppercase tracking-wide text-[#0F0E0D]">Build-Ready Specification</p>
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#0F0E0D] mt-1">Project Blueprint</h1>
+          <p className="text-sm text-[#4F4B45] mt-1">
+            Lock approved sections so you can regenerate individual drafts without losing confirmed decisions.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 no-print">
@@ -29,122 +81,94 @@ export function BlueprintView({
             type="button"
             disabled={isGenerating}
             onClick={() => onRegenerate('gemini')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#22D3EE] text-[#07090F] rounded-md hover:bg-cyan-300 disabled:opacity-50 whitespace-nowrap"
+            className="btn-spring inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-[#0F0E0D] text-white rounded-xl hover:bg-[#232220] disabled:opacity-50 whitespace-nowrap"
           >
             {isGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-            Regenerate (Gemini)
+            Regenerate Unlocked (Gemini)
           </button>
           <button
             type="button"
             disabled={isGenerating}
             onClick={() => onRegenerate('deterministic')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-200 border border-[#1F293D] rounded-md hover:bg-[#141B2B] whitespace-nowrap"
+            className="btn-spring inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F0E0D] bg-[#FFFFFF] border border-[#D4CEC4] rounded-xl hover:bg-[#F2F0EB] whitespace-nowrap"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
+            <RefreshCw className="w-3.5 h-3.5 text-[#0F0E0D]" />
             Rebuild from Confirmed State
           </button>
         </div>
       </div>
 
       {!bp ? (
-        <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-10 text-center">
-          <p className="text-sm text-slate-300">No blueprint generated yet.</p>
+        <div className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-2xl p-10 text-center">
+          <p className="text-sm text-[#4F4B45]">No blueprint generated yet.</p>
           <button
             type="button"
             onClick={() => onRegenerate('deterministic')}
-            className="mt-4 px-4 py-2 text-xs font-medium bg-[#22D3EE] text-[#07090F] rounded-md"
+            className="btn-spring mt-4 px-4 py-2 text-xs font-bold bg-[#0F0E0D] text-white rounded-xl"
           >
             Generate Blueprint Now
           </button>
         </div>
       ) : (
         <div className="space-y-5">
-          <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 space-y-4 print-surface">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 border-b border-[#1F293D] pb-3">
-              <span>Source: {bp.source} · Version v{project.currentVersion}</span>
+          <div className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-2xl p-5 space-y-4 print-surface">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#767169] border-b border-[#E6E2DA] pb-3">
+              <span>Source: <strong className="text-[#0F0E0D]">{bp.source}</strong> · Version v{project.currentVersion}</span>
               <span className="font-mono">{new Date(bp.generatedAt).toLocaleString()}</span>
             </div>
+
             <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1.5">Overview (Editable)</label>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label className="text-xs font-bold text-[#0F0E0D]">Overview (Editable)</label>
+                <SectionControls section="overview" />
+              </div>
               <textarea
                 value={bp.overview}
                 rows={3}
+                disabled={locked.has('overview')}
                 onChange={(e) => onUpdateBlueprint({ overview: e.target.value })}
-                className="w-full px-3 py-2 text-sm bg-[#07090F] border border-[#1F293D] rounded-md text-slate-100 leading-relaxed"
+                className="w-full px-3 py-2 text-sm bg-[#F7F6F3] border border-[#E6E2DA] rounded-xl text-[#0F0E0D] leading-relaxed disabled:opacity-75 focus:border-[#0F0E0D] focus:outline-none"
               />
             </div>
+
             <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1.5">Business Objective (Editable)</label>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label className="text-xs font-bold text-[#0F0E0D]">Business Objective (Editable)</label>
+                <SectionControls section="businessObjective" />
+              </div>
               <input
                 value={bp.businessObjective}
+                disabled={locked.has('businessObjective')}
                 onChange={(e) => onUpdateBlueprint({ businessObjective: e.target.value })}
-                className="w-full px-3 py-2 text-sm bg-[#07090F] border border-[#1F293D] rounded-md text-slate-100"
+                className="w-full px-3 py-2 text-sm bg-[#F7F6F3] border border-[#E6E2DA] rounded-xl text-[#0F0E0D] disabled:opacity-75 focus:border-[#0F0E0D] focus:outline-none"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 print-surface">
-              <h2 className="text-sm font-semibold text-emerald-400 mb-3">Confirmed Scope</h2>
-              <ul className="space-y-1.5 text-xs text-slate-200 list-disc list-inside">
-                {bp.confirmedScope.length > 0 ? (
-                  bp.confirmedScope.map((item, i) => <li key={i}>{item}</li>)
-                ) : (
-                  <li className="text-slate-400 list-none">No requirements confirmed yet.</li>
-                )}
-              </ul>
-            </div>
-
-            <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 print-surface">
-              <h2 className="text-sm font-semibold text-violet-300 mb-3">Proposed Decisions (Not Confirmed)</h2>
-              <ul className="space-y-1.5 text-xs text-slate-200 list-disc list-inside">
-                {bp.proposedDecisions.length > 0 ? (
-                  bp.proposedDecisions.map((item, i) => <li key={i}>{item}</li>)
-                ) : (
-                  <li className="text-slate-400 list-none">None pending.</li>
-                )}
-              </ul>
-            </div>
-
-            <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 print-surface">
-              <h2 className="text-sm font-semibold text-slate-100 mb-3">User Personas</h2>
-              <ul className="space-y-1.5 text-xs text-slate-300 list-disc list-inside">
-                {bp.userPersonas.map((p, i) => <li key={i}>{p}</li>)}
-              </ul>
-            </div>
-
-            <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 print-surface">
-              <h2 className="text-sm font-semibold text-slate-100 mb-3">Technical Constraints</h2>
-              <ul className="space-y-1.5 text-xs text-slate-300 list-disc list-inside">
-                {bp.technicalConstraints.map((c, i) => <li key={i}>{c}</li>)}
-              </ul>
-            </div>
+            <ListCard title="Confirmed Scope" accent="text-[#0F0E0D]" items={bp.confirmedScope} empty="No requirements confirmed yet." controls={<SectionControls section="confirmedScope" />} />
+            <ListCard title="Proposed Decisions (Not Confirmed)" accent="text-[#9A3F0B]" items={bp.proposedDecisions} empty="None pending." controls={<SectionControls section="proposedDecisions" />} />
+            <ListCard title="User Personas" accent="text-[#0F0E0D]" items={bp.userPersonas} empty="None listed." controls={<SectionControls section="userPersonas" />} />
+            <ListCard title="Technical Constraints" accent="text-[#0F0E0D]" items={bp.technicalConstraints} empty="None listed." controls={<SectionControls section="technicalConstraints" />} />
           </div>
 
-          <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 print-surface">
-            <h2 className="text-sm font-semibold text-slate-100 mb-3">User Stories</h2>
-            <ul className="space-y-2 text-xs text-slate-200 list-disc list-inside">
-              {bp.userStories.length > 0 ? (
-                bp.userStories.map((s, i) => <li key={i} className="leading-relaxed">{s}</li>)
-              ) : (
-                <li className="text-slate-400 list-none">Confirm requirements to populate user stories.</li>
-              )}
-            </ul>
-          </div>
+          <ListCard title="User Stories" accent="text-[#0F0E0D]" items={bp.userStories} empty="Confirm requirements to populate user stories." controls={<SectionControls section="userStories" />} />
 
           {/* Phases (explicitly marked estimates) */}
-          <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 print-surface">
-            <h2 className="text-sm font-semibold text-slate-100 mb-4">Suggested Implementation Sequence (Estimates)</h2>
+          <div className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-2xl p-5 print-surface">
+            <h2 className="text-sm font-bold text-[#0F0E0D] mb-4">Suggested Implementation Sequence (Estimates)</h2>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {bp.phases.map((p, i) => (
-                <div key={i} className="border border-[#1F293D] bg-[#07090F] rounded-md p-4">
+                <div key={i} className="border border-[#E6E2DA] bg-[#F7F6F3] rounded-xl p-4 card-lift">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-mono text-[#22D3EE]">{p.phase}</span>
-                    <span className="text-slate-400">{p.estimatedDurationLabel}</span>
+                    <span className="font-mono font-bold text-[#0F0E0D]">{p.phase}</span>
+                    <span className="text-[#9A3F0B] bg-[#FDF2E4] border border-[#F0CAA1] px-2 py-0.5 rounded-md font-medium text-[11px]">
+                      {p.estimatedDurationLabel}
+                    </span>
                   </div>
-                  <h3 className="mt-2 text-sm font-semibold text-slate-100">{p.title}</h3>
-                  <p className="mt-1 text-xs text-slate-400">{p.objective}</p>
-                  <ul className="mt-3 space-y-1 text-xs text-slate-300 list-disc list-inside">
+                  <h3 className="mt-2.5 text-sm font-bold text-[#0F0E0D]">{p.title}</h3>
+                  <p className="mt-1 text-xs text-[#4F4B45]">{p.objective}</p>
+                  <ul className="mt-3 space-y-1 text-xs text-[#0F0E0D] list-disc list-inside">
                     {p.deliverables.map((d, j) => <li key={j}>{d}</li>)}
                   </ul>
                 </div>
@@ -153,25 +177,41 @@ export function BlueprintView({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 print-surface">
-              <h2 className="text-sm font-semibold text-slate-100 mb-3">Out of Scope (Exclusions)</h2>
-              <ul className="space-y-1.5 text-xs text-slate-300 list-disc list-inside">
-                {bp.outOfScope.map((o, i) => <li key={i}>{o}</li>)}
-              </ul>
-            </div>
-            <div className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 print-surface">
-              <h2 className="text-sm font-semibold text-amber-400 mb-3">Outstanding Questions (To Be Confirmed)</h2>
-              <ul className="space-y-1.5 text-xs text-slate-300 list-disc list-inside">
-                {bp.outstandingQuestions.length > 0 ? (
-                  bp.outstandingQuestions.map((q, i) => <li key={i}>{q}</li>)
-                ) : (
-                  <li className="text-emerald-400 list-none">All questions resolved.</li>
-                )}
-              </ul>
-            </div>
+            <ListCard title="Out of Scope (Exclusions)" accent="text-[#0F0E0D]" items={bp.outOfScope} empty="None specified." controls={<SectionControls section="outOfScope" />} />
+            <ListCard title="Outstanding Questions (To Confirm)" accent="text-[#9A3F0B]" items={bp.outstandingQuestions} empty="All questions resolved." controls={<SectionControls section="outstandingQuestions" />} />
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function ListCard({
+  title,
+  accent,
+  items,
+  empty,
+  controls,
+}: {
+  title: string;
+  accent: string;
+  items: string[];
+  empty: string;
+  controls: React.ReactNode;
+}) {
+  return (
+    <div className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-2xl p-5 print-surface">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h2 className={`text-sm font-bold ${accent}`}>{title}</h2>
+        {controls}
+      </div>
+      <ul className="space-y-1.5 text-xs text-[#0F0E0D] list-disc list-inside leading-relaxed">
+        {items.length > 0 ? (
+          items.map((item, i) => <li key={i}>{item}</li>)
+        ) : (
+          <li className="text-[#767169] list-none italic">{empty}</li>
+        )}
+      </ul>
     </div>
   );
 }

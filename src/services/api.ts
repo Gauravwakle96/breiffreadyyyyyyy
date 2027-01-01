@@ -1,5 +1,8 @@
 import type {
+  AiUsageSnapshot,
+  ArchitectureOption,
   Project,
+  ProjectDocument,
   Requirement,
 } from '../types/buildsignal';
 
@@ -82,8 +85,150 @@ export interface AnalyzeApiResult {
   clarificationQuestions: Array<{ priority: 'Critical' | 'High' | 'Medium'; question: string; reason: string }>;
 }
 
-export async function apiAnalyzeRequest(projectName: string, originalRequest: string) {
-  return postJson<AnalyzeApiResult>('/api/ai/analyze', { projectName, originalRequest });
+export async function apiAnalyzeRequest(
+  projectName: string,
+  originalRequest: string,
+  projectContext?: string
+) {
+  return postJson<AnalyzeApiResult>('/api/ai/analyze', {
+    projectName,
+    originalRequest,
+    projectContext,
+  });
+}
+
+export async function apiUploadDocument(file: File): Promise<ProjectDocument> {
+  const form = new FormData();
+  form.append('file', file);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const res = await fetch('/api/documents/parse', {
+      method: 'POST',
+      body: form,
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new ApiClientError(
+        data?.error || `Upload failed with status ${res.status}`,
+        res.status,
+        data?.code || 'UPLOAD_ERROR'
+      );
+    }
+    return data.document as ProjectDocument;
+  } catch (err) {
+    if (err instanceof ApiClientError) throw err;
+    throw new ApiClientError(err instanceof Error ? err.message : 'Document upload failed.', 0, 'NETWORK_ERROR');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function apiFetchAiUsage(): Promise<AiUsageSnapshot> {
+  const res = await fetch('/api/ai/usage');
+  if (!res.ok) {
+    throw new ApiClientError('Could not fetch AI usage metrics.', res.status, 'USAGE_ERROR');
+  }
+  return (await res.json()) as AiUsageSnapshot;
+}
+
+export async function apiUpdateAiConfig(patch: {
+  activeModel?: 'gemini-helium' | 'gemini-3.5-flash-lite';
+  usageLimitPerHour?: number;
+}): Promise<AiUsageSnapshot> {
+  const res = await fetch('/api/ai/config', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new ApiClientError(data?.error || 'Could not update AI configuration.', res.status, data?.code || 'CONFIG_ERROR');
+  }
+  return data as AiUsageSnapshot;
+}
+
+export interface DomainIntelApiResult {
+  model: string;
+  industry: string;
+  domain: string;
+  projectCategory: string;
+  stakeholders: string[];
+  userRoles: string[];
+  businessObjectives: string[];
+  operationalConstraints: string[];
+  likelyWorkflows: string[];
+  domainRisks: string[];
+  technicalRecommendations: string[];
+  confidence: 'High' | 'Medium' | 'Low';
+}
+
+export async function apiInferDomain(input: {
+  projectName: string;
+  description: string;
+  originalRequest: string;
+  projectContext?: string;
+  userCorrectedDomain?: string;
+}) {
+  return postJson<DomainIntelApiResult>('/api/ai/domain', input);
+}
+
+export interface ArchitectureApiResult {
+  model: string;
+  overview: string;
+  recommendedStack: string[];
+  options: ArchitectureOption[];
+  databaseEntities: string[];
+  apiBoundaries: string[];
+  scalabilityNotes: string[];
+  securityNotes: string[];
+}
+
+export async function apiGenerateArchitecture(input: {
+  projectName: string;
+  projectContext: string;
+  preferredTech?: string;
+}) {
+  return postJson<ArchitectureApiResult>('/api/ai/architecture', input);
+}
+
+export interface AssistantApiResult {
+  model: string;
+  answer: string;
+  citedIds: string[];
+  suggestedNextActions: string[];
+}
+
+export async function apiAskAssistant(input: {
+  projectName: string;
+  question: string;
+  projectContext: string;
+}) {
+  return postJson<AssistantApiResult>('/api/ai/assistant', input);
+}
+
+export async function apiRegenerateBlueprintSection(input: {
+  projectName: string;
+  section:
+    | 'overview'
+    | 'businessObjective'
+    | 'userPersonas'
+    | 'userStories'
+    | 'confirmedScope'
+    | 'technicalConstraints'
+    | 'proposedDecisions'
+    | 'milestones'
+    | 'outOfScope'
+    | 'outstandingQuestions';
+  projectContext: string;
+}) {
+  return postJson<{
+    model: string;
+    section: string;
+    textValue?: string;
+    listValue?: string[];
+  }>('/api/ai/blueprint-section', input);
 }
 
 export interface ScenariosApiResult {
@@ -193,4 +338,129 @@ export async function apiGenerateBlueprint(project: Project) {
       description: r.description,
     })),
   });
+}
+
+/* ── Account Auth & Owner-Scoped Server Persistence (token stays in JS memory only) ── */
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  displayName: string;
+  createdAt: string;
+}
+
+export interface AuthSessionResponse {
+  user: AuthUser;
+  token: string;
+}
+
+async function authedJson<T>(
+  url: string,
+  opts: { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; token?: string | null; body?: unknown; timeoutMs?: number }
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 15000);
+  const headers: Record<string, string> = {};
+  if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+  if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
+
+  try {
+    const res = await fetch(url, {
+      method: opts.method,
+      headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new ApiClientError(
+        data?.error || `Request failed with status ${res.status}`,
+        res.status,
+        data?.code || 'API_ERROR'
+      );
+    }
+    return data as T;
+  } catch (err) {
+    if (err instanceof ApiClientError) throw err;
+    throw new ApiClientError(err instanceof Error ? err.message : 'Network error.', 0, 'NETWORK_ERROR');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function apiRegister(input: { email: string; displayName: string; password: string }) {
+  return authedJson<AuthSessionResponse>('/api/auth/register', { method: 'POST', body: input });
+}
+
+export function apiLogin(input: { email: string; password: string }) {
+  return authedJson<AuthSessionResponse>('/api/auth/login', { method: 'POST', body: input });
+}
+
+export function apiLogout(token: string) {
+  return authedJson<{ ok: boolean }>('/api/auth/logout', { method: 'POST', token });
+}
+
+export function apiFetchMe(token: string) {
+  return authedJson<{ user: AuthUser }>('/api/auth/me', { method: 'GET', token });
+}
+
+export function apiListProjects(token: string) {
+  return authedJson<{ projects: Project[] }>('/api/projects', { method: 'GET', token });
+}
+
+export function apiSaveProject(token: string, project: Project) {
+  return authedJson<{ project: Project }>(`/api/projects/${encodeURIComponent(project.id)}`, {
+    method: 'PUT',
+    token,
+    body: { project },
+  });
+}
+
+export function apiDeleteProject(token: string, projectId: string) {
+  return authedJson<{ ok: boolean }>(`/api/projects/${encodeURIComponent(projectId)}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export interface PublicReviewProject {
+  id: string;
+  name: string;
+  category: string;
+  clientName: string;
+  description: string;
+  originalRequest: string;
+  currentVersion: number;
+  reviewToken: string;
+  requirements: Project['requirements'];
+  scenarioGroups: Project['scenarioGroups'];
+  comments: Project['comments'];
+  updatedAt: string;
+}
+
+export function apiFetchPublicReview(reviewToken: string) {
+  return authedJson<{ project: PublicReviewProject }>(
+    `/api/public/review/${encodeURIComponent(reviewToken)}`,
+    { method: 'GET' }
+  );
+}
+
+export function apiPostPublicReviewComment(
+  reviewToken: string,
+  input: { authorName: string; message: string; relatedRequirementId?: string }
+) {
+  return authedJson<{ comment: Project['comments'][number] }>(
+    `/api/public/review/${encodeURIComponent(reviewToken)}/comment`,
+    { method: 'POST', body: input }
+  );
+}
+
+export function apiPostPublicReviewDecision(
+  reviewToken: string,
+  input: { reqId: string; approval: NonNullable<Requirement['clientApproval']> }
+) {
+  return authedJson<{ requirement: Requirement }>(
+    `/api/public/review/${encodeURIComponent(reviewToken)}/decision`,
+    { method: 'POST', body: input }
+  );
 }

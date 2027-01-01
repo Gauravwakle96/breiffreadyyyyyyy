@@ -1,6 +1,8 @@
 import type {
   AcceptanceCriterion,
   ChangeProposal,
+  DevelopmentTask,
+  ImplementationEvidence,
   Project,
   ProjectSnapshot,
   Requirement,
@@ -52,13 +54,15 @@ function mkRisk(
   return { ...partial, score, isEstimate: true };
 }
 
-function snapshotOf(project: Pick<Project, 'requirements' | 'scenarioGroups' | 'acceptanceCriteria' | 'risks' | 'dependencies' | 'blueprint'>): ProjectSnapshot {
+function snapshotOf(project: Pick<Project, 'requirements' | 'scenarioGroups' | 'acceptanceCriteria' | 'risks' | 'dependencies' | 'tasks' | 'implementationEvidence' | 'blueprint'>): ProjectSnapshot {
   return {
     requirements: JSON.parse(JSON.stringify(project.requirements)),
     scenarioGroups: JSON.parse(JSON.stringify(project.scenarioGroups)),
     acceptanceCriteria: JSON.parse(JSON.stringify(project.acceptanceCriteria)),
     risks: JSON.parse(JSON.stringify(project.risks)),
     dependencies: JSON.parse(JSON.stringify(project.dependencies)),
+    tasks: JSON.parse(JSON.stringify(project.tasks || [])),
+    implementationEvidence: JSON.parse(JSON.stringify(project.implementationEvidence || [])),
     blueprint: project.blueprint ? JSON.parse(JSON.stringify(project.blueprint)) : null,
   };
 }
@@ -1039,5 +1043,308 @@ export function createSampleProjects(): Project[] {
     },
   ];
 
-  return [ecomProject, medProject, eduProject];
+  /* ── FLAGSHIP PROOFCHAIN DEMO: PUBLIC TRANSPORTATION TICKET BOOKING & VEHICLE TRACKING ── */
+  const transitSource =
+    'Build a platform where users can search routes, book tickets, make payments, receive digital tickets and track their vehicles. Vehicle tracking should initially refresh periodically every 30 seconds. Payment gateway is not decided yet. Refund rules for missed buses are undefined. Do not include fleet driver payroll in phase one.';
+
+  const transitReqs: Requirement[] = [
+    mkReq(transitSource, {
+      id: 'REQ-T01',
+      title: 'Route Search & Schedule Lookup',
+      description: 'Commuters can search origin-destination routes with scheduled departure times and fares.',
+      category: 'functional',
+      status: 'Confirmed',
+      evidenceQuote: 'search routes',
+      confidence: 'High',
+      ambiguityLevel: 'None',
+      statusReason: 'Core workflow explicitly requested and verified with route search test evidence.',
+      vagueTerms: [],
+      origin: 'client_text',
+      clientApproval: 'Approved',
+    }),
+    mkReq(transitSource, {
+      id: 'REQ-T02',
+      title: 'Ticket Booking & Digital QR Ticket',
+      description: 'Users book seats and receive a digital ticket with a scannable reference code.',
+      category: 'functional',
+      status: 'Confirmed',
+      evidenceQuote: 'book tickets, make payments, receive digital tickets',
+      confidence: 'High',
+      ambiguityLevel: 'Low',
+      statusReason: 'Explicit booking and digital ticket delivery requirement.',
+      vagueTerms: [],
+      origin: 'client_text',
+      clientApproval: 'Approved',
+    }),
+    mkReq(transitSource, {
+      id: 'REQ-T03',
+      title: 'Vehicle Tracking (Periodic 30s Refresh)',
+      description: 'Display assigned vehicle coordinates updated periodically every 30 seconds via HTTP polling.',
+      category: 'functional',
+      status: 'Confirmed',
+      evidenceQuote: 'Vehicle tracking should initially refresh periodically every 30 seconds.',
+      confidence: 'High',
+      ambiguityLevel: 'Low',
+      statusReason: 'Baseline agreed as 30-second periodic polling; subject to live-tracking change proposal CHG-T01.',
+      vagueTerms: [],
+      origin: 'client_text',
+      clientApproval: 'Approved',
+    }),
+    mkReq(transitSource, {
+      id: 'REQ-T04',
+      title: 'Payment Gateway Selection',
+      description: 'Online payments requested without choosing UPI/card gateway or webhook verification rules.',
+      category: 'missing',
+      status: 'Missing',
+      evidenceQuote: 'Payment gateway is not decided yet.',
+      confidence: 'High',
+      ambiguityLevel: 'High',
+      statusReason: 'Gateway selection blocks checkout SDK and refund integration.',
+      vagueTerms: [],
+      origin: 'client_text',
+      clientApproval: 'Pending',
+    }),
+    mkReq(transitSource, {
+      id: 'REQ-T05',
+      title: 'Missed-Bus Refund & Cancellation Rules',
+      description: 'Cutoff hours and partial refund policy for missed or delayed trips are undefined.',
+      category: 'missing',
+      status: 'Missing',
+      evidenceQuote: 'Refund rules for missed buses are undefined.',
+      confidence: 'High',
+      ambiguityLevel: 'High',
+      statusReason: 'Explicitly flagged as undefined by client wording.',
+      vagueTerms: [],
+      origin: 'client_text',
+      clientApproval: 'Pending',
+    }),
+    mkReq(transitSource, {
+      id: 'REQ-T06',
+      title: 'Exclusion: Fleet Driver Payroll',
+      description: 'Driver payroll management is excluded from phase one scope.',
+      category: 'exclusion',
+      status: 'Confirmed',
+      evidenceQuote: 'Do not include fleet driver payroll in phase one.',
+      confidence: 'High',
+      ambiguityLevel: 'None',
+      statusReason: 'Explicit exclusion quoted verbatim from client request.',
+      vagueTerms: [],
+      origin: 'client_text',
+      clientApproval: 'Approved',
+    }),
+  ];
+
+  const transitCriteria: AcceptanceCriterion[] = [
+    {
+      ...mkCrit({
+        id: 'AC-T01',
+        requirementId: 'REQ-T01',
+        given: '12 active intercity routes exist in the schedule database',
+        when: 'A commuter searches origin and destination for tomorrow',
+        then: 'The system must return matching routes, departure times, and fares with HTTP 200 within 1,000 ms',
+        expectedOutcome: 'Sorted route list returned accurately under 1 second',
+        verificationMethod: 'Automated API integration test (Vitest)',
+        priority: 'High',
+        caseType: 'Happy Path',
+      }),
+      approvalStatus: 'Approved',
+      executionStatus: 'Passed',
+    },
+    {
+      ...mkCrit({
+        id: 'AC-T02',
+        requirementId: 'REQ-T02',
+        given: 'A confirmed booking reference exists',
+        when: 'The commuter opens their digital ticket view',
+        then: 'The system must display ticket ID, route, seat number, and QR payload with HTTP 200',
+        expectedOutcome: 'Digital ticket persisted and rendered cleanly',
+        verificationMethod: 'End-to-end checkout & ticket test',
+        priority: 'Critical',
+        caseType: 'Happy Path',
+      }),
+      approvalStatus: 'Approved',
+      executionStatus: 'Not Executed',
+    },
+    {
+      ...mkCrit({
+        id: 'AC-T03',
+        requirementId: 'REQ-T03',
+        given: 'Vehicle BUS-104 emits GPS pings every 30 seconds',
+        when: 'A ticket holder opens the tracking view for 90 seconds',
+        then: 'The system must poll GET /api/vehicles/BUS-104 every 30 seconds and render updated coordinates within 2,000 ms',
+        expectedOutcome: 'Marker refreshes cleanly on 30-second periodic cadence',
+        verificationMethod: 'Simulated telemetry polling test',
+        priority: 'Critical',
+        caseType: 'Happy Path',
+      }),
+      approvalStatus: 'Approved',
+      executionStatus: 'Passed',
+    },
+  ];
+
+  const transitTasks: DevelopmentTask[] = [
+    {
+      id: 'TSK-T01',
+      requirementId: 'REQ-T01',
+      title: 'Implement route search API & indexed schedule query',
+      owner: 'Backend Demo',
+      status: 'Done',
+      dependsOnTaskIds: [],
+      updatedAt: now,
+    },
+    {
+      id: 'TSK-T02',
+      requirementId: 'REQ-T02',
+      title: 'Build seat reservation & QR ticket generator service',
+      owner: 'Full-Stack Demo',
+      status: 'In Progress',
+      dependsOnTaskIds: ['TSK-T01'],
+      updatedAt: now,
+    },
+    {
+      id: 'TSK-T03',
+      requirementId: 'REQ-T03',
+      title: 'Build 30s HTTP polling endpoint & map marker updater',
+      owner: 'Frontend Demo',
+      status: 'Done',
+      dependsOnTaskIds: ['TSK-T01'],
+      updatedAt: now,
+    },
+  ];
+
+  const transitEvidence: ImplementationEvidence[] = [
+    {
+      id: 'EVD-T01',
+      requirementId: 'REQ-T01',
+      taskId: 'TSK-T01',
+      kind: 'Manual Note',
+      reference: 'Sample seed verification note (REQ-T01)',
+      summary: 'Seeded example slice demonstrating a verified requirement with passing API test evidence.',
+      status: 'Verified',
+      submittedAt: now,
+    },
+    {
+      id: 'EVD-T02',
+      requirementId: 'REQ-T03',
+      taskId: 'TSK-T03',
+      kind: 'API Test',
+      reference: 'Sample seed polling log (30s interval)',
+      summary: 'Verified baseline periodic tracking poll every 30s. Applying CHG-T01 marks this evidence Outdated.',
+      status: 'Verified',
+      submittedAt: now,
+    },
+  ];
+
+  const transitRisks: RiskItem[] = [
+    mkRisk({
+      id: 'RSK-T01',
+      title: 'Undecided Payment Gateway Blocks Ticket Checkout',
+      description: 'Without gateway selection (Razorpay/Stripe), live booking payments and automated refunds remain blocked.',
+      severity: 5,
+      likelihood: 4,
+      impactLabel: 'Critical · Blocks paid booking release.',
+      relatedRequirementIds: ['REQ-T04', 'REQ-T02'],
+      evidenceRef: 'Payment gateway is not decided yet.',
+      mitigation: 'Lock payment provider before scheduling checkout sprint.',
+      status: 'Open',
+    }),
+    mkRisk({
+      id: 'RSK-T02',
+      title: 'Live Tracking Scope Expansion Risk',
+      description: 'Upgrading 30s polling to live WebSocket GPS tracking adds telemetry ingestion, reconnection, and map load costs.',
+      severity: 4,
+      likelihood: 4,
+      impactLabel: 'Critical · Invalidates polling task, evidence, and AC-T03.',
+      relatedRequirementIds: ['REQ-T03'],
+      evidenceRef: 'Vehicle tracking should initially refresh periodically every 30 seconds.',
+      mitigation: 'Approve CHG-T01 only after re-estimating WebSocket infrastructure and test criteria.',
+      status: 'Open',
+    }),
+  ];
+
+  const transitDeps = buildDefaultDependencies(transitReqs, transitCriteria, transitRisks, transitTasks, transitEvidence);
+  transitDeps.push(
+    { id: 'DEP-T-EXT1', sourceId: 'REQ-T01', targetId: 'REQ-T02', relationshipType: 'blocks', isProposed: false },
+    { id: 'DEP-T-EXT2', sourceId: 'REQ-T02', targetId: 'REQ-T03', relationshipType: 'derives', isProposed: false }
+  );
+
+  const transitChanges: ChangeProposal[] = [
+    {
+      id: 'CHG-T01',
+      title: 'Upgrade Vehicle Tracking from Periodic (30s) to Live Real-Time',
+      targetRequirementId: 'REQ-T03',
+      changeType: 'Modification',
+      beforeText: 'Vehicle tracking refreshes periodically every 30 seconds via HTTP polling.',
+      afterText: 'Vehicle tracking streams live GPS coordinates over WebSockets with <= 3s latency and reconnect backoff.',
+      rationale: 'Flagship ProofChain demonstration: applying this change invalidates linked polling task TSK-T03, evidence EVD-T02, and test AC-T03 while preserving v1 for one-click rollback.',
+      impactedRequirementIds: ['REQ-T03'],
+      impactedCriterionIds: ['AC-T03'],
+      impactedRiskIds: ['RSK-T02'],
+      impactedTaskIds: ['TSK-T03'],
+      impactedEvidenceIds: ['EVD-T02'],
+      impactSummary: 'Replaces HTTP polling with WebSocket telemetry stream, invalidating TSK-T03, EVD-T02, and AC-T03 until re-implemented and re-tested.',
+      unresolvedDecisions: ['Confirm target fleet GPS ping interval (1s vs 3s) and cellular data budget.', 'Confirm offline fallback behavior when a bus enters a dead zone.'],
+      status: 'Pending Review',
+      createdAt: now,
+    },
+  ];
+
+  const transitProject: Project = {
+    id: 'proj-transit-demo',
+    name: 'Public Transit Booking & Vehicle Tracking',
+    category: 'Mobility / SaaS',
+    clientName: 'MetroLink Transit Demo',
+    description: 'Flagship ProofChain demo: route search, digital tickets, payments, and vehicle tracking with live change-impact invalidation.',
+    expectedDeadline: 'To be confirmed',
+    budgetRange: 'To be confirmed',
+    preferredTech: 'React + Node.js + WebSockets (proposed)',
+    complexity: 'High',
+    originalRequest: transitSource,
+    reviewToken: 'bs-transit-demo-7f2c',
+    isDemo: true,
+    analysisSource: 'deterministic-demo',
+    lastAnalyzedAt: now,
+    currentVersion: 1,
+    requirements: transitReqs,
+    scenarioGroups: [],
+    acceptanceCriteria: transitCriteria,
+    risks: transitRisks,
+    dependencies: transitDeps,
+    tasks: transitTasks,
+    implementationEvidence: transitEvidence,
+    changeProposals: transitChanges,
+    decisions: [],
+    comments: [
+      {
+        id: 'CMT-T01',
+        relatedRequirementId: 'REQ-T03',
+        authorName: 'MetroLink Ops',
+        role: 'Simulated Client',
+        message: 'Operations requested exploring live GPS streaming instead of 30s refresh before pilot launch.',
+        createdAt: now,
+      },
+    ],
+    blueprint: generateBlueprintFromState({
+      name: 'Public Transit Booking & Vehicle Tracking',
+      description: 'Route search, digital ticketing, payment checkout, and vehicle tracking.',
+      requirements: transitReqs,
+      risks: transitRisks,
+      source: 'deterministic-demo',
+    }),
+    versions: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+  transitProject.versions = [
+    {
+      id: 'VER-T01',
+      versionNumber: 1,
+      label: 'Baseline v1 (30s Periodic Tracking)',
+      reason: 'Seeded ProofChain baseline prior to applying CHG-T01 live-tracking change.',
+      snapshot: snapshotOf(transitProject),
+      createdAt: now,
+    },
+  ];
+
+  return [transitProject, ecomProject, medProject, eduProject];
 }

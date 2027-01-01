@@ -11,7 +11,7 @@ import {
   slugifyFilename,
   triggerFileDownload,
 } from '../../engine/exports';
-import { calculateReadiness } from '../../engine/deterministic';
+import { calculateProofChainCoverage, calculateReadiness, computeReleaseReadiness } from '../../engine/deterministic';
 import { ConfirmDialog } from '../shared/UiPrimitives';
 
 export function ExportsView({
@@ -22,6 +22,8 @@ export function ExportsView({
   onNotify: (text: string, tone?: 'info' | 'success' | 'error') => void;
 }) {
   const readiness = calculateReadiness(project);
+  const proofCoverage = calculateProofChainCoverage(project);
+  const releaseReport = computeReleaseReadiness(project);
   const slug = slugifyFilename(project.name);
 
   function handlePdfPrint() {
@@ -171,6 +173,38 @@ export function ExportsView({
 
         <div>
           <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-2">
+            Release Proof Report ({releaseReport.label} · {releaseReport.score}/100)
+          </h3>
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-xs border-b border-[#1F293D]/60 pb-3">
+            <div>
+              <p className="text-slate-400">Active Reqs</p>
+              <p className="font-mono font-semibold text-slate-100 tabular-nums">{proofCoverage.totalRequirements}</p>
+            </div>
+            <div>
+              <p className="text-slate-400">With Criteria</p>
+              <p className="font-mono font-semibold text-slate-100 tabular-nums">{proofCoverage.withCriteria}</p>
+            </div>
+            <div>
+              <p className="text-slate-400">With Tasks</p>
+              <p className="font-mono font-semibold text-slate-100 tabular-nums">{proofCoverage.withTasks}</p>
+            </div>
+            <div>
+              <p className="text-slate-400">Fully Verified</p>
+              <p className="font-mono font-semibold text-emerald-300 tabular-nums">{proofCoverage.fullyVerified}</p>
+            </div>
+            <div>
+              <p className="text-slate-400">Failed Tests</p>
+              <p className="font-mono font-semibold text-rose-300 tabular-nums">{releaseReport.failedTestsCount}</p>
+            </div>
+            <div>
+              <p className="text-slate-400">Outdated Nodes</p>
+              <p className="font-mono font-semibold text-amber-300 tabular-nums">{releaseReport.outdatedItemsCount}</p>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-2">
             Acceptance Criteria ({project.acceptanceCriteria.length})
           </h3>
           <div className="space-y-1.5 text-xs">
@@ -282,7 +316,7 @@ export function SettingsView({
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-200 border border-[#1F293D] rounded-md hover:bg-[#141B2B]"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            Reset to 3 Judge Demo Projects
+            Reset to 4 Judge Demo Projects
           </button>
           <button
             type="button"
@@ -298,15 +332,15 @@ export function SettingsView({
       {/* Known Limitations & Honesty Note */}
       <section className="bg-[#0E131F] border border-[#1F293D] rounded-lg p-5 space-y-2 text-xs text-slate-400 leading-relaxed">
         <h2 className="text-sm font-semibold text-slate-100">Known Limitations & Architecture Notes</h2>
-        <p>• Persistence uses browser localStorage rather than a multi-user cloud database; clearing browser storage removes user-created projects.</p>
-        <p>• The Client Review Room simulates client sign-off locally and does not claim authenticated multi-user collaboration.</p>
+        <p>• Guest Demo Mode persists in browser localStorage. Signed-in accounts persist to a local server-side JSON store (.buildsignal-data/store.json) with scrypt password hashing, per-user salt, in-memory Bearer sessions, and owner-scoped access checks (no hosted cloud SQL or email password reset configured).</p>
+        <p>• Public client review links strip owner metadata and email addresses, exposing only the token-scoped review payload.</p>
         <p>• Scenario infrastructure estimates and risk scores are qualitative planning aids — no live load testing, security penetration testing, or regulatory certification is performed.</p>
       </section>
 
       <ConfirmDialog
         open={confirmReset}
         title="Reset Demo Projects"
-        message="Restore the three curated sample projects (E-Commerce, Medical, Education) and reset demo modifications?"
+        message="Restore the four curated sample projects (Transit ProofChain, E-Commerce, Medical, Education) and reset demo modifications?"
         confirmLabel="Reset Demos"
         onCancel={() => setConfirmReset(false)}
         onConfirm={() => {

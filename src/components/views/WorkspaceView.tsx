@@ -1,5 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  CheckCircle2,
+  ClipboardCopy,
   FileUp,
   Loader2,
   Plus,
@@ -14,7 +16,12 @@ import type {
   RequirementCategory,
   RequirementStatus,
 } from '../../types/buildsignal';
-import { findDuplicatePairs, verifyQuoteInSource } from '../../engine/deterministic';
+import {
+  detectNumericConflicts,
+  findDuplicatePairs,
+  findVagueTerms,
+  verifyQuoteInSource,
+} from '../../engine/deterministic';
 import { StatusText, VerificationText } from '../shared/UiPrimitives';
 
 const STATUS_OPTIONS: RequirementStatus[] = [
@@ -71,7 +78,30 @@ export function WorkspaceView({
   const [newCat, setNewCat] = useState<RequirementCategory>('functional');
   const [newStatus, setNewStatus] = useState<RequirementStatus>('Needs Clarification');
   const [newQuote, setNewQuote] = useState('');
+  const [copiedQuestions, setCopiedQuestions] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const liveVagueTerms = useMemo(() => findVagueTerms(draftText), [draftText]);
+  const liveConflicts = useMemo(() => detectNumericConflicts(draftText), [draftText]);
+  const liveClarityScore = useMemo(() => {
+    const missingCount = project.requirements.filter((r) => r.status === 'Missing').length;
+    const penalty = Math.min(80, liveVagueTerms.length * 10 + liveConflicts.length * 20 + missingCount * 8);
+    return Math.max(15, 100 - penalty);
+  }, [liveVagueTerms, liveConflicts, project.requirements]);
+
+  function handleCopyQuestions() {
+    const items = project.requirements.filter((r) => r.status !== 'Confirmed' && r.category !== 'exclusion');
+    const lines = [`Quick questions before we start "${project.name}":`];
+    items.slice(0, 8).forEach((r, i) => {
+      lines.push(`${i + 1}. ${r.title} — ${r.statusReason}`);
+    });
+    if (items.length === 0) {
+      lines.push('No open clarification questions — everything is confirmed!');
+    }
+    navigator.clipboard?.writeText(lines.join('\n')).catch(() => {});
+    setCopiedQuestions(true);
+    setTimeout(() => setCopiedQuestions(false), 2200);
+  }
 
   // Sync draft when switching projects
   React.useEffect(() => {
@@ -192,8 +222,44 @@ export function WorkspaceView({
           rows={5}
           maxLength={16000}
           placeholder="Paste the client's project email, chat note, or brief here..."
-          className="w-full px-3.5 py-3 text-sm bg-[#07090F] border border-[#1F293D] rounded-md text-slate-100 placeholder:text-slate-500 leading-relaxed focus:border-[#22D3EE]"
+          className="w-full px-3.5 py-3 text-sm bg-[#080B14] border border-[#1E2A42] rounded-xl text-slate-100 placeholder:text-slate-500 leading-relaxed focus:border-sky-400"
         />
+
+        {/* Live Clarity Meter */}
+        <div className="mt-3 space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-slate-400">
+              Live Request Clarity:{' '}
+              <span
+                className={`font-mono font-semibold tabular-nums ${
+                  liveClarityScore >= 75 ? 'text-emerald-300' : liveClarityScore >= 45 ? 'text-amber-300' : 'text-rose-300'
+                }`}
+              >
+                {liveClarityScore}/100
+              </span>
+            </span>
+            <span className="text-[11px] text-slate-400">
+              {liveVagueTerms.length > 0 ? (
+                <>
+                  Flagged words: <span className="text-amber-300">{liveVagueTerms.slice(0, 5).join(', ')}</span>
+                </>
+              ) : (
+                <span className="text-emerald-300">No common vague adjectives detected</span>
+              )}
+              {liveConflicts.length > 0 && (
+                <span className="text-rose-300 ml-2">· {liveConflicts.length} numeric/date conflict</span>
+              )}
+            </span>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-[#080B14] overflow-hidden">
+            <div
+              className={`h-full w-full progress-bar-fill rounded-full ${
+                liveClarityScore >= 75 ? 'bg-emerald-400' : liveClarityScore >= 45 ? 'bg-amber-400' : 'bg-rose-400'
+              }`}
+              style={{ transform: `scaleX(${Math.max(0.05, liveClarityScore / 100)})` }}
+            />
+          </div>
+        </div>
 
         <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -204,7 +270,7 @@ export function WorkspaceView({
                 if (textDirty) onUpdateRequestText(draftText);
                 onRunAnalysis('gemini');
               }}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-[#22D3EE] text-[#07090F] rounded-md hover:bg-cyan-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+              className="btn-spring inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-sky-400 text-slate-950 rounded-lg hover:bg-sky-300 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
             >
               {isAnalyzing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
               Analyze with Gemini
@@ -216,10 +282,27 @@ export function WorkspaceView({
                 if (textDirty) onUpdateRequestText(draftText);
                 onRunAnalysis('deterministic');
               }}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-200 border border-[#1F293D] rounded-md hover:bg-[#141B2B] disabled:opacity-50 transition-colors whitespace-nowrap"
+              className="btn-spring inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-200 border border-[#1E2A42] rounded-lg hover:bg-[#172035] disabled:opacity-50 whitespace-nowrap"
             >
-              <Wand2 className="w-3.5 h-3.5 text-violet-400" />
+              <Wand2 className="w-3.5 h-3.5 text-violet-300" />
               Run Deterministic Demo Analysis
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyQuestions}
+              className="btn-spring inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-200 border border-[#1E2A42] bg-[#080B14] rounded-lg hover:border-sky-400/50 whitespace-nowrap"
+            >
+              {copiedQuestions ? (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300 check-pop" />
+                  <span className="text-emerald-200">Questions Copied!</span>
+                </>
+              ) : (
+                <>
+                  <ClipboardCopy className="w-3.5 h-3.5 text-sky-300" />
+                  Copy Questions for Client
+                </>
+              )}
             </button>
           </div>
           <p className="text-xs text-slate-400">

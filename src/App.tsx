@@ -7,6 +7,7 @@ import {
   GitBranch,
   Home,
   LayoutDashboard,
+  Link2,
   Menu,
   MessageSquare,
   Plus,
@@ -14,18 +15,23 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sliders,
+  User,
   X,
 } from 'lucide-react';
 import type {
   AcceptanceCriterion,
   AppView,
   ChangeProposal,
+  DevelopmentTask,
+  ImplementationEvidence,
+  ImplementationEvidenceStatus,
   Project,
   ProjectBlueprint,
   ProjectSnapshot,
   Requirement,
   RiskItem,
   ScenarioGroup,
+  TaskStatus,
 } from './types/buildsignal';
 import {
   analyzeRequestDeterministic,
@@ -37,6 +43,7 @@ import {
   generateBlueprintFromState,
   generateCriteriaDeterministic,
   generateScenariosDeterministic,
+  invalidateProofChainForRequirements,
   verifyQuoteInSource,
 } from './engine/deterministic';
 import {
@@ -51,10 +58,16 @@ import {
 import {
   apiAnalyzeImpact,
   apiAnalyzeRequest,
+  apiDeleteProject,
+  apiFetchPublicReview,
   apiGenerateBlueprint,
   apiGenerateCriteria,
   apiGenerateScenarios,
+  apiListProjects,
+  apiLogout,
+  apiSaveProject,
   fetchServerHealth,
+  type AuthUser,
   type ServerHealth,
 } from './services/api';
 import {
@@ -69,6 +82,8 @@ import { WorkspaceView } from './components/views/WorkspaceView';
 import { EvidenceVaultView } from './components/views/EvidenceVaultView';
 import { ScenarioSimulatorView } from './components/views/ScenarioSimulatorView';
 import { AcceptanceCriteriaView } from './components/views/AcceptanceCriteriaView';
+import { ProofChainView } from './components/views/ProofChainView';
+import { AuthModal } from './components/views/AuthModal';
 import { ImpactGraphView } from './components/views/ImpactGraphView';
 import { RisksView } from './components/views/RisksView';
 import { ClientReviewView } from './components/views/ClientReviewView';
@@ -99,6 +114,7 @@ const NAV_GROUPS: Array<{
   {
     title: 'Control',
     items: [
+      { id: 'proofchain', label: 'ProofChain', icon: Link2 },
       { id: 'impact', label: 'Impact & Versions', icon: GitBranch },
       { id: 'risks', label: 'Risk Matrix', icon: ShieldAlert },
       { id: 'client-review', label: 'Client Review', icon: MessageSquare },
@@ -122,6 +138,8 @@ function snapshotOf(p: Project): ProjectSnapshot {
     acceptanceCriteria: JSON.parse(JSON.stringify(p.acceptanceCriteria)),
     risks: JSON.parse(JSON.stringify(p.risks)),
     dependencies: JSON.parse(JSON.stringify(p.dependencies)),
+    tasks: JSON.parse(JSON.stringify(p.tasks || [])),
+    implementationEvidence: JSON.parse(JSON.stringify(p.implementationEvidence || [])),
     blueprint: p.blueprint ? JSON.parse(JSON.stringify(p.blueprint)) : null,
   };
 }
@@ -154,6 +172,9 @@ export default function App() {
   });
   const [busyTask, setBusyTask] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [showAuthModal, setShowAuthModal] = useState(false);
 
   const notify = (text: string, tone: ToastMessage['tone'] = 'info') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -163,7 +184,7 @@ export default function App() {
     }, 4500);
   };
 
-  // Persist projects and settings
+  // Persist projects and settings locally for Guest Demo Mode & offline resilience
   useEffect(() => {
     saveProjects(projects);
   }, [projects]);
@@ -172,17 +193,57 @@ export default function App() {
     saveSettings(settings);
   }, [settings]);
 
-  // Fetch server health status & check ?review=<token> link
+  // Fetch server health status & check ?review=<token> link (server first, local demo fallback)
   useEffect(() => {
     fetchServerHealth().then(setHealth);
     const params = new URLSearchParams(window.location.search);
     const reviewToken = params.get('review');
     if (reviewToken) {
-      const matched = projects.find((p) => p.reviewToken === reviewToken);
-      if (matched) {
-        setSettings((s) => ({ ...s, activeProjectId: matched.id }));
-        setActiveView('client-review');
-      }
+      apiFetchPublicReview(reviewToken)
+        .then(({ project: pub }) => {
+          const hydrated: Project = {
+            id: pub.id,
+            name: pub.name,
+            category: pub.category,
+            clientName: pub.clientName,
+            description: pub.description,
+            expectedDeadline: 'Shared Review Link',
+            budgetRange: 'Shared Review Link',
+            preferredTech: 'Shared Review Link',
+            complexity: 'Medium',
+            originalRequest: pub.originalRequest,
+            reviewToken: pub.reviewToken,
+            isDemo: false,
+            analysisSource: 'deterministic-demo',
+            lastAnalyzedAt: pub.updatedAt,
+            currentVersion: pub.currentVersion,
+            requirements: pub.requirements,
+            scenarioGroups: pub.scenarioGroups,
+            acceptanceCriteria: [],
+            risks: [],
+            dependencies: [],
+            tasks: [],
+            implementationEvidence: [],
+            changeProposals: [],
+            decisions: [],
+            comments: pub.comments,
+            blueprint: null,
+            versions: [],
+            createdAt: pub.updatedAt,
+            updatedAt: pub.updatedAt,
+          };
+          setProjects((prev) => (prev.some((p) => p.id === hydrated.id) ? prev.map((p) => (p.id === hydrated.id ? { ...p, ...hydrated } : p)) : [hydrated, ...prev]));
+          setSettings((s) => ({ ...s, activeProjectId: hydrated.id }));
+          setActiveView('client-review');
+          notify(`Loaded shared review link for "${pub.name}".`, 'info');
+        })
+        .catch(() => {
+          const matched = projects.find((p) => p.reviewToken === reviewToken);
+          if (matched) {
+            setSettings((s) => ({ ...s, activeProjectId: matched.id }));
+            setActiveView('client-review');
+          }
+        });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -193,8 +254,63 @@ export default function App() {
 
   const updateProject = (id: string, updater: (p: Project) => Project) => {
     setProjects((prev) =>
-      prev.map((p) => (p.id === id ? { ...updater(p), updatedAt: new Date().toISOString() } : p))
+      prev.map((p) => {
+        if (p.id !== id) return p;
+        const next = { ...updater(p), updatedAt: new Date().toISOString() };
+        if (authToken && !next.isDemo) {
+          apiSaveProject(authToken, next).catch((err) => {
+            notify(err instanceof Error ? `Server sync failed: ${err.message}` : 'Server sync failed.', 'error');
+          });
+        }
+        return next;
+      })
     );
+  };
+
+  const handleAuthenticated = async (user: AuthUser, token: string) => {
+    setAuthUser(user);
+    setAuthToken(token);
+    try {
+      const { projects: serverProjects } = await apiListProjects(token);
+      if (serverProjects.length > 0) {
+        setProjects((prev) => {
+          const serverIds = new Set(serverProjects.map((sp) => sp.id));
+          return [...serverProjects, ...prev.filter((lp) => !serverIds.has(lp.id))];
+        });
+        setSettings((s) => ({ ...s, activeProjectId: serverProjects[0].id }));
+      }
+      notify(`Signed in as ${user.displayName} (${serverProjects.length} server project(s)).`, 'success');
+    } catch {
+      notify(`Signed in as ${user.displayName}.`, 'success');
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (authToken) {
+      await apiLogout(authToken).catch(() => {});
+    }
+    setAuthToken(null);
+    setAuthUser(null);
+    notify('Signed out. Guest Demo Mode remains available locally.', 'info');
+  };
+
+  const handleImportCurrentToServer = async () => {
+    if (!authToken || !activeProject) return;
+    const copy: Project = {
+      ...JSON.parse(JSON.stringify(activeProject)),
+      id: activeProject.isDemo ? `proj-${Date.now()}` : activeProject.id,
+      name: activeProject.isDemo ? `${activeProject.name} (Account Copy)` : activeProject.name,
+      reviewToken: activeProject.isDemo ? `bs-${Math.random().toString(36).slice(2, 10)}` : activeProject.reviewToken,
+      isDemo: false,
+    };
+    try {
+      const { project: saved } = await apiSaveProject(authToken, copy);
+      setProjects((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
+      setSettings((s) => ({ ...s, activeProjectId: saved.id }));
+      notify(`Saved "${saved.name}" to your server account.`, 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to save project to server.', 'error');
+    }
   };
 
   const selectProject = (id: string) => {
@@ -261,6 +377,20 @@ export default function App() {
     notify(`Created "${created.name}" with initial deterministic scan.`, 'success');
   };
 
+  const handleQuickCreateProject = (draft: { name: string; originalRequest: string }) => {
+    handleCreateProject({
+      name: draft.name,
+      category: 'Client Brief',
+      clientName: 'Client',
+      description: draft.originalRequest.slice(0, 140),
+      expectedDeadline: 'To be confirmed',
+      budgetRange: 'To be confirmed',
+      preferredTech: 'To be confirmed',
+      complexity: 'Medium',
+      originalRequest: draft.originalRequest,
+    });
+  };
+
   const handleDuplicateProject = (id: string) => {
     const target = projects.find((p) => p.id === id);
     if (!target) return;
@@ -281,12 +411,16 @@ export default function App() {
 
   const handleDeleteProject = (id: string) => {
     if (projects.length <= 1) return;
+    const target = projects.find((p) => p.id === id);
+    if (authToken && target && !target.isDemo) {
+      apiDeleteProject(authToken, id).catch(() => {});
+    }
     const remaining = projects.filter((p) => p.id !== id);
     setProjects(remaining);
     if (settings.activeProjectId === id) {
       setSettings((s) => ({ ...s, activeProjectId: remaining[0].id }));
     }
-    notify('Project deleted from local storage.', 'info');
+    notify('Project deleted.', 'info');
   };
 
   /* ── Request Analysis (Real Gemini vs. Explicit Deterministic Demo) ── */
@@ -755,25 +889,173 @@ export default function App() {
   };
 
   const handleApplyChange = (changeId: string) => {
+    let invalidatedCounts = { tasks: 0, evidence: 0, criteria: 0 };
     updateProject(activeProject.id, (p) => {
       const chg = p.changeProposals.find((c) => c.id === changeId);
       if (!chg) return p;
       const { nextNum, entry } = makeVersion(p, `Applied ${chg.id}`, chg.title);
+      const impactedReqIds = chg.impactedRequirementIds.length > 0
+        ? chg.impactedRequirementIds
+        : chg.targetRequirementId
+        ? [chg.targetRequirementId]
+        : [];
+      const inv = invalidateProofChainForRequirements(
+        impactedReqIds,
+        p.acceptanceCriteria,
+        p.tasks || [],
+        p.implementationEvidence || []
+      );
+      invalidatedCounts = {
+        tasks: inv.impactedTaskIds.length,
+        evidence: inv.impactedEvidenceIds.length,
+        criteria: inv.impactedCriterionIds.length,
+      };
       return {
         ...p,
         currentVersion: nextNum,
         requirements: p.requirements.map((r) =>
           r.id === chg.targetRequirementId
-            ? { ...r, description: chg.afterText, statusReason: `Updated by ${chg.id} (v${nextNum}).` }
+            ? { ...r, description: chg.afterText, statusReason: `Updated by ${chg.id} (v${nextNum}). Linked downstream proofs require re-verification.` }
             : r
         ),
+        acceptanceCriteria: inv.nextCriteria,
+        tasks: inv.nextTasks,
+        implementationEvidence: inv.nextEvidence,
         changeProposals: p.changeProposals.map((c) =>
-          c.id === changeId ? { ...c, status: 'Applied' } : c
+          c.id === changeId
+            ? {
+                ...c,
+                status: 'Applied',
+                impactedTaskIds: inv.impactedTaskIds,
+                impactedEvidenceIds: inv.impactedEvidenceIds,
+                impactedCriterionIds: inv.impactedCriterionIds,
+              }
+            : c
         ),
+        decisions: [
+          {
+            id: `DEC-${Date.now()}`,
+            relatedEntityId: chg.id,
+            entityType: 'change',
+            decision: `Applied ${chg.id}: ${chg.title}`,
+            explanation: `Invalidated ${inv.impactedTaskIds.length} task(s), ${inv.impactedEvidenceIds.length} evidence item(s), and reset ${inv.impactedCriterionIds.length} criterion test(s).`,
+            actor: 'Builder',
+            createdAt: new Date().toISOString(),
+          },
+          ...p.decisions,
+        ],
         versions: [...p.versions, entry],
       };
     });
-    notify(`Applied ${changeId} and saved new baseline version.`, 'success');
+    notify(
+      invalidatedCounts.tasks > 0 || invalidatedCounts.evidence > 0
+        ? `Applied ${changeId}: marked ${invalidatedCounts.tasks} task(s) & ${invalidatedCounts.evidence} evidence item(s) Outdated and reset ${invalidatedCounts.criteria} test(s).`
+        : `Applied ${changeId} and saved new baseline version.`,
+      'success'
+    );
+  };
+
+  /* ── ProofChain Task & Implementation Evidence Handlers ── */
+  const handleAddTask = (draft: Omit<DevelopmentTask, 'id' | 'updatedAt'>) => {
+    updateProject(activeProject.id, (p) => {
+      const existing = p.tasks || [];
+      const nextTask: DevelopmentTask = {
+        ...draft,
+        id: `TSK-${String(existing.length + 1).padStart(3, '0')}`,
+        updatedAt: new Date().toISOString(),
+      };
+      const nextTasks = [...existing, nextTask];
+      return {
+        ...p,
+        tasks: nextTasks,
+        dependencies: buildDefaultDependencies(
+          p.requirements,
+          p.acceptanceCriteria,
+          p.risks,
+          nextTasks,
+          p.implementationEvidence || []
+        ),
+      };
+    });
+    notify('Added development task to ProofChain.', 'success');
+  };
+
+  const handleUpdateTaskStatus = (taskId: string, status: TaskStatus) => {
+    updateProject(activeProject.id, (p) => ({
+      ...p,
+      tasks: (p.tasks || []).map((t) =>
+        t.id === taskId ? { ...t, status, updatedAt: new Date().toISOString() } : t
+      ),
+    }));
+  };
+
+  const handleDeleteTask = (taskId: string) => {
+    updateProject(activeProject.id, (p) => {
+      const nextTasks = (p.tasks || []).filter((t) => t.id !== taskId);
+      return {
+        ...p,
+        tasks: nextTasks,
+        dependencies: buildDefaultDependencies(
+          p.requirements,
+          p.acceptanceCriteria,
+          p.risks,
+          nextTasks,
+          p.implementationEvidence || []
+        ),
+      };
+    });
+    notify(`Removed task ${taskId}.`, 'info');
+  };
+
+  const handleAddEvidence = (draft: Omit<ImplementationEvidence, 'id' | 'submittedAt'>) => {
+    updateProject(activeProject.id, (p) => {
+      const existing = p.implementationEvidence || [];
+      const nextEv: ImplementationEvidence = {
+        ...draft,
+        id: `EVD-${String(existing.length + 1).padStart(3, '0')}`,
+        submittedAt: new Date().toISOString(),
+      };
+      const nextEvidence = [...existing, nextEv];
+      return {
+        ...p,
+        implementationEvidence: nextEvidence,
+        dependencies: buildDefaultDependencies(
+          p.requirements,
+          p.acceptanceCriteria,
+          p.risks,
+          p.tasks || [],
+          nextEvidence
+        ),
+      };
+    });
+    notify('Attached implementation evidence for review.', 'success');
+  };
+
+  const handleUpdateEvidenceStatus = (evidenceId: string, status: ImplementationEvidenceStatus) => {
+    updateProject(activeProject.id, (p) => ({
+      ...p,
+      implementationEvidence: (p.implementationEvidence || []).map((e) =>
+        e.id === evidenceId ? { ...e, status } : e
+      ),
+    }));
+  };
+
+  const handleDeleteEvidence = (evidenceId: string) => {
+    updateProject(activeProject.id, (p) => {
+      const nextEvidence = (p.implementationEvidence || []).filter((e) => e.id !== evidenceId);
+      return {
+        ...p,
+        implementationEvidence: nextEvidence,
+        dependencies: buildDefaultDependencies(
+          p.requirements,
+          p.acceptanceCriteria,
+          p.risks,
+          p.tasks || [],
+          nextEvidence
+        ),
+      };
+    });
+    notify(`Removed evidence ${evidenceId}.`, 'info');
   };
 
   const handleRestoreVersion = (versionNumber: number) => {
@@ -793,6 +1075,8 @@ export default function App() {
         acceptanceCriteria: JSON.parse(JSON.stringify(target.snapshot.acceptanceCriteria)),
         risks: JSON.parse(JSON.stringify(target.snapshot.risks)),
         dependencies: JSON.parse(JSON.stringify(target.snapshot.dependencies)),
+        tasks: JSON.parse(JSON.stringify(target.snapshot.tasks || [])),
+        implementationEvidence: JSON.parse(JSON.stringify(target.snapshot.implementationEvidence || [])),
         blueprint: target.snapshot.blueprint ? JSON.parse(JSON.stringify(target.snapshot.blueprint)) : null,
         versions: [...p.versions, entry],
       };
@@ -847,25 +1131,25 @@ export default function App() {
     NAV_GROUPS.flatMap((g) => g.items).find((i) => i.id === activeView)?.label || 'Home';
 
   const SidebarContent = (
-    <div className="flex flex-col h-full bg-[#0E131F] border-r border-[#1F293D]">
-      <div className="h-14 px-5 flex items-center border-b border-[#1F293D] shrink-0">
+    <div className="flex flex-col h-full bg-[#101626] border-r border-[#1E2A42]">
+      <div className="h-14 px-5 flex items-center border-b border-[#1E2A42] shrink-0">
         <button
           type="button"
           onClick={() => navigate('overview')}
-          className="font-display text-base font-bold tracking-tight text-slate-100 whitespace-nowrap"
+          className="font-display text-base font-bold tracking-tight text-slate-100 hover:text-sky-300 transition-colors whitespace-nowrap"
         >
           BuildSignal
         </button>
       </div>
 
       {/* Active Project Selector */}
-      <div className="p-3 border-b border-[#1F293D]">
+      <div className="p-3 border-b border-[#1E2A42]">
         <label className="block text-[11px] font-medium text-slate-400 px-1 mb-1">Active Project</label>
         <select
           aria-label="Select active project"
           value={activeProject.id}
           onChange={(e) => selectProject(e.target.value)}
-          className="w-full px-2.5 py-1.5 text-xs bg-[#07090F] border border-[#1F293D] rounded-md text-slate-100 focus:border-[#22D3EE]"
+          className="w-full px-2.5 py-1.5 text-xs bg-[#080B14] border border-[#1E2A42] rounded-md text-slate-100 focus:border-sky-400"
         >
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
@@ -876,6 +1160,12 @@ export default function App() {
         <div className="mt-2 px-1 flex items-center justify-between text-[11px] font-mono text-slate-400 tabular-nums">
           <span>Readiness {activeReadiness.overallScore}/100</span>
           <span>v{activeProject.currentVersion}</span>
+        </div>
+        <div className="mt-1.5 mx-1 h-1 rounded-full bg-[#080B14] overflow-hidden">
+          <div
+            className="h-full w-full progress-bar-fill rounded-full bg-sky-400"
+            style={{ transform: `scaleX(${Math.max(0.04, activeReadiness.overallScore / 100)})` }}
+          />
         </div>
       </div>
 
@@ -893,10 +1183,10 @@ export default function App() {
                     key={item.id}
                     type="button"
                     onClick={() => navigate(item.id)}
-                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-lg transition-all duration-150 whitespace-nowrap ${
                       active
-                        ? 'bg-[#141B2B] text-[#22D3EE]'
-                        : 'text-slate-300 hover:bg-[#141B2B]/60 hover:text-slate-100'
+                        ? 'bg-[#172035] text-sky-300'
+                        : 'text-slate-300 hover:bg-[#172035]/60 hover:text-slate-100 hover:translate-x-0.5'
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" />
@@ -912,7 +1202,7 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen bg-[#07090F] text-[#F1F5F9] flex">
+    <div className="min-h-screen bg-transparent text-[#F1F5F9] flex">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-[240px] shrink-0 sticky top-0 h-screen no-print">
         {SidebarContent}
@@ -939,7 +1229,7 @@ export default function App() {
       {/* Main Content Shell */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Clean Single-Row Top Header */}
-        <header className="sticky top-0 z-30 h-14 bg-[#07090F]/95 backdrop-blur border-b border-[#1F293D] px-4 lg:px-8 flex items-center justify-between gap-4 no-print">
+        <header className="sticky top-0 z-30 h-14 bg-[#080B14]/88 backdrop-blur-md border-b border-[#1E2A42] px-4 lg:px-8 flex items-center justify-between gap-4 no-print">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -956,14 +1246,24 @@ export default function App() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowNewModal(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[#22D3EE] text-[#07090F] rounded-md hover:bg-cyan-300 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            New Project
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowAuthModal(true)}
+              className="btn-spring inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 border border-[#1E2A42] bg-[#101626] rounded-lg hover:border-sky-400/50 hover:text-white whitespace-nowrap"
+            >
+              <User className="w-3.5 h-3.5 text-sky-300" />
+              <span className="hidden sm:inline">{authUser ? authUser.displayName : 'Account'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowNewModal(true)}
+              className="btn-spring inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-sky-400 text-slate-950 rounded-lg hover:bg-sky-300 whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              New Project
+            </button>
+          </div>
         </header>
 
         {/* Main Viewport */}
@@ -976,6 +1276,7 @@ export default function App() {
               onSelectProject={selectProject}
               onNavigate={navigate}
               onOpenNewProject={() => setShowNewModal(true)}
+              onQuickCreateProject={handleQuickCreateProject}
             />
           )}
 
@@ -1054,6 +1355,26 @@ export default function App() {
                 notify(`Removed ${id}.`, 'info');
               }}
               onGenerateCriteria={(rid) => handleGenerateCriteria(rid)}
+            />
+          )}
+
+          {activeView === 'proofchain' && (
+            <ProofChainView
+              project={activeProject}
+              onAddTask={handleAddTask}
+              onUpdateTaskStatus={handleUpdateTaskStatus}
+              onDeleteTask={handleDeleteTask}
+              onAddEvidence={handleAddEvidence}
+              onUpdateEvidenceStatus={handleUpdateEvidenceStatus}
+              onDeleteEvidence={handleDeleteEvidence}
+              onUpdateCriterionExecution={(cid, executionStatus) =>
+                handleUpdateCriterion(cid, { executionStatus })
+              }
+              onApplyChangeProposal={handleApplyChange}
+              onRestoreVersion={(versionId) => {
+                const v = activeProject.versions.find((x) => x.id === versionId);
+                if (v) handleRestoreVersion(v.versionNumber);
+              }}
             />
           )}
 
@@ -1177,6 +1498,14 @@ export default function App() {
         open={showNewModal}
         onClose={() => setShowNewModal(false)}
         onCreate={handleCreateProject}
+      />
+      <AuthModal
+        isOpen={showAuthModal}
+        onClose={() => setShowAuthModal(false)}
+        currentUser={authUser}
+        onAuthenticated={handleAuthenticated}
+        onSignOut={handleSignOut}
+        onImportLocalToAccount={authToken ? handleImportCurrentToServer : undefined}
       />
       <ToastStack
         toasts={toasts}

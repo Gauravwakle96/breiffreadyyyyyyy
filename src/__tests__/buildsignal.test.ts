@@ -1,15 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
 import {
   analyzeRequestDeterministic,
   buildDefaultDependencies,
+  calculateProofChainCoverage,
   calculateReadiness,
   calculateRiskScore,
   computeDependencyImpact,
+  computeReleaseReadiness,
   detectCircularDependencies,
   detectNumericConflicts,
   evaluateTestability,
   findDuplicatePairs,
   findVagueTerms,
+  invalidateProofChainForRequirements,
+  isSafeHttpUrl,
   runProjectValidationChecks,
   verifyQuoteInSource,
 } from '../engine/deterministic';
@@ -22,6 +28,18 @@ import {
 import { createSampleProjects } from '../data/samples';
 import { runEvaluationSuite } from '../data/evaluation';
 import { AIAnalysisResponseSchema, AICriteriaResponseSchema } from '../types/buildsignal';
+import {
+  authenticateUser,
+  deleteProjectForOwner,
+  getPublicReviewProject,
+  hashPassword,
+  registerUser,
+  upsertProjectForOwner,
+  verifyPassword,
+} from '../../server/authStore';
+
+const getEcom = () => createSampleProjects().find((p) => p.id === 'proj-ecommerce-demo')!;
+const getTransit = () => createSampleProjects().find((p) => p.id === 'proj-transit-demo')!;
 
 describe('Evidence Verification (Hallucination Guard)', () => {
   const source = 'Build an online store with product listings, shopping cart, and order tracking. Do not include a mobile app.';
@@ -72,7 +90,7 @@ describe('Vagueness, Conflict & Duplicate Detection', () => {
   });
 
   it('detects near-duplicate requirements via token overlap', () => {
-    const reqs = createSampleProjects()[0].requirements;
+    const reqs = getEcom().requirements;
     const dupes = findDuplicatePairs([
       reqs[0],
       { ...reqs[0], id: 'REQ-DUP', title: 'Product Listings and Browsing View' },
@@ -113,7 +131,7 @@ describe('Testability Intelligence & Risk Scoring', () => {
 
 describe('Readiness Formula, Dependency Impact & Exports', () => {
   it('calculates deterministic readiness breakdown summing correctly', () => {
-    const [ecom] = createSampleProjects();
+    const ecom = getEcom();
     const readiness = calculateReadiness(ecom);
     expect(readiness.totalRequirements).toBe(ecom.requirements.length);
     expect(readiness.overallScore).toBeGreaterThanOrEqual(0);
@@ -124,7 +142,7 @@ describe('Readiness Formula, Dependency Impact & Exports', () => {
   });
 
   it('traces downstream impact across dependencies', () => {
-    const [ecom] = createSampleProjects();
+    const ecom = getEcom();
     const deps = buildDefaultDependencies(ecom.requirements, ecom.acceptanceCriteria, ecom.risks);
     const impact = computeDependencyImpact('REQ-002', deps, ecom.requirements, ecom.acceptanceCriteria, ecom.risks);
     expect(impact.impactedRequirementIds).toContain('REQ-002');
@@ -132,7 +150,7 @@ describe('Readiness Formula, Dependency Impact & Exports', () => {
   });
 
   it('generates non-empty CSV, Markdown, and JSON exports from real project data', () => {
-    const [ecom] = createSampleProjects();
+    const ecom = getEcom();
     expect(buildRequirementsCsv(ecom)).toContain('REQ-001');
     expect(buildCriteriaCsv(ecom)).toContain('AC-001');
     expect(buildBlueprintMarkdown(ecom)).toContain(ecom.name);
@@ -181,8 +199,8 @@ describe('20-Scenario Regression Evaluation Suite', () => {
     expect(a.requirements[0].title).not.toBe(b.requirements[0].title);
   });
 
-  it('neutralizes spreadsheet formula injection in CSV exports (CWE-1236)', () => {
-    const [ecom] = createSampleProjects();
+  it('neutralizes spreadsheet formula injection in CSV exports', () => {
+    const ecom = getEcom();
     ecom.requirements[0].title = '=CMD("calc")';
     const csv = buildRequirementsCsv(ecom);
     expect(csv).toContain("'=CMD");
@@ -199,15 +217,128 @@ describe('20-Scenario Regression Evaluation Suite', () => {
     expect(cycles.length).toBeGreaterThanOrEqual(1);
     expect(cycles[0]).toContain('REQ-A');
 
-    const [ecom] = createSampleProjects();
+    const ecom = getEcom();
     expect(detectCircularDependencies(ecom.dependencies)).toHaveLength(0);
   });
 
   it('runs all 8 automated deterministic project validation checks', () => {
-    const [ecom] = createSampleProjects();
+    const ecom = getEcom();
     const checks = runProjectValidationChecks(ecom);
     expect(checks).toHaveLength(8);
     expect(checks.find((c) => c.id === 'VAL-03')?.passed).toBe(true); // verified sample quotes
     expect(checks.find((c) => c.id === 'VAL-06')?.passed).toBe(true); // acyclic graph
+  });
+});
+
+describe('ProofChain Intelligence & Flagship Transit Demo', () => {
+  it('computes honest ProofChain coverage and blocks incomplete projects from Release Ready', () => {
+    const transit = getTransit();
+    const cov = calculateProofChainCoverage(transit);
+    expect(cov.fullyVerified).toBe(2); // REQ-T01 and REQ-T03 verified in baseline v1
+    expect(cov.outdatedNodes).toBe(0);
+    const gate = computeReleaseReadiness(transit);
+    expect(gate.isReleaseReady).toBe(false);
+    expect(gate.label).toBe('Blocked');
+  });
+
+  it('invalidates linked tasks, evidence, and tests when tracking changes from 30s polling to live', () => {
+    const transit = getTransit();
+    const beforeGate = computeReleaseReadiness(transit);
+    const inv = invalidateProofChainForRequirements(
+      ['REQ-T03'],
+      transit.acceptanceCriteria,
+      transit.tasks || [],
+      transit.implementationEvidence || []
+    );
+    expect(inv.impactedTaskIds).toContain('TSK-T03');
+    expect(inv.impactedEvidenceIds).toContain('EVD-T02');
+    expect(inv.impactedCriterionIds).toContain('AC-T03');
+    expect(inv.nextTasks.find((t) => t.id === 'TSK-T03')?.status).toBe('Outdated');
+    expect(inv.nextEvidence.find((e) => e.id === 'EVD-T02')?.status).toBe('Outdated');
+    expect(inv.nextCriteria.find((c) => c.id === 'AC-T03')?.executionStatus).toBe('Not Executed');
+
+    const afterGate = computeReleaseReadiness({
+      ...transit,
+      tasks: inv.nextTasks,
+      implementationEvidence: inv.nextEvidence,
+      acceptanceCriteria: inv.nextCriteria,
+    });
+    expect(afterGate.outdatedItemsCount).toBe(2);
+    expect(afterGate.score).toBeLessThan(beforeGate.score);
+  });
+
+  it('allows only safe http/https URLs for clickable evidence links', () => {
+    expect(isSafeHttpUrl('https://github.com/org/repo/commit/abc')).toBe(true);
+    expect(isSafeHttpUrl('http://localhost:3000/test')).toBe(true);
+    expect(isSafeHttpUrl('javascript:alert(1)')).toBe(false);
+    expect(isSafeHttpUrl('data:text/html,<script>alert(1)</script>')).toBe(false);
+  });
+});
+
+describe('Server Auth Store & Owner Isolation', () => {
+  const dataDir = path.resolve(process.cwd(), '.buildsignal-data');
+  const dbPath = path.resolve(dataDir, 'store.json');
+  const hadStoreBefore = fs.existsSync(dbPath);
+  const originalStore = hadStoreBefore ? fs.readFileSync(dbPath, 'utf-8') : null;
+
+  afterAll(() => {
+    if (hadStoreBefore && originalStore !== null) {
+      fs.writeFileSync(dbPath, originalStore, 'utf-8');
+    } else if (fs.existsSync(dataDir)) {
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('hashes and verifies passwords with per-user scrypt salt', () => {
+    const hashed = hashPassword('strong-pass-123');
+    expect(hashed.hash).not.toContain('strong-pass-123');
+    expect(verifyPassword('strong-pass-123', hashed.salt, hashed.hash)).toBe(true);
+    expect(verifyPassword('wrong-pass', hashed.salt, hashed.hash)).toBe(false);
+  });
+
+  it('enforces cross-owner isolation and strips private metadata from public review links', () => {
+    const suffix = Date.now();
+    const alice = registerUser({
+      email: `alice.${suffix}@example.test`,
+      displayName: 'Alice Test',
+      password: 'password-alice-1',
+    });
+    const bob = registerUser({
+      email: `bob.${suffix}@example.test`,
+      displayName: 'Bob Test',
+      password: 'password-bob-123',
+    });
+    expect('user' in alice && 'user' in bob).toBe(true);
+    if (!('user' in alice) || !('user' in bob)) return;
+
+    const authCheck = authenticateUser({ email: alice.user.email, password: 'password-alice-1' });
+    expect('token' in authCheck).toBe(true);
+
+    const transit = getTransit();
+    const ownedProject = {
+      ...transit,
+      id: `test-proj-${suffix}`,
+      reviewToken: `tok-${suffix}`,
+      isDemo: false,
+    };
+    const saved = upsertProjectForOwner(alice.user.id, ownedProject);
+    expect('ok' in saved && saved.ok).toBe(true);
+
+    // Bob must be blocked (403) from overwriting or deleting Alice's project
+    const bobEdit = upsertProjectForOwner(bob.user.id, ownedProject);
+    expect('status' in bobEdit && bobEdit.status).toBe(403);
+    const bobDelete = deleteProjectForOwner(bob.user.id, ownedProject.id);
+    expect('status' in bobDelete && bobDelete.status).toBe(403);
+
+    // Public review route strips ownerId and email
+    const pub = getPublicReviewProject(ownedProject.reviewToken);
+    expect(pub).not.toBeNull();
+    expect(pub?.id).toBe(ownedProject.id);
+    expect(pub && 'ownerId' in pub).toBe(false);
+    expect(pub && 'email' in pub).toBe(false);
+
+    // Alice can delete her own project
+    const aliceDelete = deleteProjectForOwner(alice.user.id, ownedProject.id);
+    expect('ok' in aliceDelete && aliceDelete.ok).toBe(true);
   });
 });

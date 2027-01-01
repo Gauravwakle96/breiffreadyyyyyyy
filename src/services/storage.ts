@@ -13,7 +13,7 @@ export interface AppSettings {
 const DEFAULT_SETTINGS: AppSettings = {
   aiConsentGranted: true,
   preferDemoMode: false,
-  activeProjectId: 'proj-ecommerce-demo',
+  activeProjectId: 'proj-transit-demo',
 };
 
 export function loadProjects(): Project[] {
@@ -30,7 +30,21 @@ export function loadProjects(): Project[] {
       saveProjects(seeded);
       return seeded;
     }
-    return parsed as Project[];
+    const normalized = (parsed as Project[]).map((p) => ({
+      ...p,
+      tasks: Array.isArray(p.tasks) ? p.tasks : [],
+      implementationEvidence: Array.isArray(p.implementationEvidence) ? p.implementationEvidence : [],
+    }));
+    const hasTransitDemo = normalized.some((p) => p.id === 'proj-transit-demo');
+    if (!hasTransitDemo) {
+      const transit = createSampleProjects().find((p) => p.id === 'proj-transit-demo');
+      if (transit) {
+        const merged = [transit, ...normalized];
+        saveProjects(merged);
+        return merged;
+      }
+    }
+    return normalized;
   } catch {
     return createSampleProjects();
   }

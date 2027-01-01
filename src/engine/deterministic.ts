@@ -1,10 +1,14 @@
 import type {
   AcceptanceCriterion,
   Dependency,
+  DevelopmentTask,
+  ImplementationEvidence,
   Project,
   ProjectBlueprint,
+  ProofChainCoverage,
   QuoteVerificationState,
   ReadinessBreakdown,
+  ReleaseReadinessReport,
   Requirement,
   RiskItem,
   RiskLikelihood,
@@ -711,7 +715,9 @@ export function runProjectValidationChecks(project: Project): ProjectValidationC
 export function buildDefaultDependencies(
   requirements: Requirement[],
   criteria: AcceptanceCriterion[],
-  risks: RiskItem[]
+  risks: RiskItem[],
+  tasks: DevelopmentTask[] = [],
+  evidence: ImplementationEvidence[] = []
 ): Dependency[] {
   const deps: Dependency[] = [];
   let idx = 1;
@@ -736,6 +742,35 @@ export function buildDefaultDependencies(
     });
   }
 
+  for (const t of tasks) {
+    deps.push({
+      id: `DEP-${String(idx++).padStart(3, '0')}`,
+      sourceId: t.requirementId,
+      targetId: t.id,
+      relationshipType: 'derives',
+      isProposed: false,
+    });
+    for (const parentTaskId of t.dependsOnTaskIds) {
+      deps.push({
+        id: `DEP-${String(idx++).padStart(3, '0')}`,
+        sourceId: parentTaskId,
+        targetId: t.id,
+        relationshipType: 'depends_on',
+        isProposed: false,
+      });
+    }
+  }
+
+  for (const e of evidence) {
+    deps.push({
+      id: `DEP-${String(idx++).padStart(3, '0')}`,
+      sourceId: e.taskId || e.requirementId,
+      targetId: e.id,
+      relationshipType: 'verifies',
+      isProposed: false,
+    });
+  }
+
   for (const risk of risks) {
     for (const rid of risk.relatedRequirementIds) {
       deps.push({
@@ -749,6 +784,236 @@ export function buildDefaultDependencies(
   }
 
   return deps;
+}
+
+/* ── 7b. ProofChain Intelligence Coverage & Release Readiness ── */
+
+export function isSafeHttpUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function calculateProofChainCoverage(project: Pick<
+  Project,
+  'requirements' | 'acceptanceCriteria' | 'tasks' | 'implementationEvidence'
+>): ProofChainCoverage {
+  const activeReqs = project.requirements.filter((r) => r.category !== 'exclusion');
+  const criteria = project.acceptanceCriteria;
+  const tasks = project.tasks || [];
+  const evidence = project.implementationEvidence || [];
+
+  const withoutCriteria: string[] = [];
+  const withoutTasks: string[] = [];
+  const withoutTests: string[] = [];
+  const implementedUnverified: string[] = [];
+  const outdatedRequirements: string[] = [];
+  let fullyVerified = 0;
+
+  for (const req of activeReqs) {
+    const reqCriteria = criteria.filter((c) => c.requirementId === req.id);
+    const reqTasks = tasks.filter((t) => t.requirementId === req.id);
+    const reqEvidence = evidence.filter((e) => e.requirementId === req.id);
+
+    const hasCriteria = reqCriteria.length > 0;
+    const hasTasks = reqTasks.length > 0;
+    const hasPassedTest = reqCriteria.some((c) => c.executionStatus === 'Passed');
+    const hasAnyOutdated =
+      reqTasks.some((t) => t.status === 'Outdated') ||
+      reqEvidence.some((e) => e.status === 'Outdated');
+    const hasDoneTask = reqTasks.some((t) => t.status === 'Done');
+    const hasVerifiedEvidence = reqEvidence.some((e) => e.status === 'Verified');
+
+    if (!hasCriteria) withoutCriteria.push(req.id);
+    if (!hasTasks) withoutTasks.push(req.id);
+    if (!hasCriteria || !reqCriteria.some((c) => c.testability.status === 'Potentially Testable')) {
+      withoutTests.push(req.id);
+    }
+    if (hasAnyOutdated) {
+      outdatedRequirements.push(req.id);
+    }
+    if ((hasDoneTask || reqEvidence.length > 0) && (!hasVerifiedEvidence || !hasPassedTest || hasAnyOutdated)) {
+      implementedUnverified.push(req.id);
+    }
+    if (
+      req.status === 'Confirmed' &&
+      hasCriteria &&
+      hasPassedTest &&
+      !reqCriteria.some((c) => c.executionStatus === 'Failed') &&
+      hasTasks &&
+      hasDoneTask &&
+      hasVerifiedEvidence &&
+      !hasAnyOutdated
+    ) {
+      fullyVerified += 1;
+    }
+  }
+
+  const total = activeReqs.length;
+  const pct = (n: number) => (total > 0 ? Math.round((n / total) * 100) : 0);
+  const withCriteria = total - withoutCriteria.length;
+  const withTasks = total - withoutTasks.length;
+  const withTests = total - withoutTests.length;
+  const outdatedNodes =
+    tasks.filter((t) => t.status === 'Outdated').length +
+    evidence.filter((e) => e.status === 'Outdated').length;
+
+  return {
+    totalRequirements: total,
+    withCriteria,
+    withTasks,
+    withTests,
+    implementedUnverified: implementedUnverified.length,
+    fullyVerified,
+    outdatedNodes,
+    criteriaPct: pct(withCriteria),
+    taskPct: pct(withTasks),
+    testPct: pct(withTests),
+    verifiedPct: pct(fullyVerified),
+    gaps: {
+      withoutCriteria,
+      withoutTasks,
+      withoutTests,
+      implementedUnverified,
+      outdatedRequirements,
+    },
+  };
+}
+
+export function computeReleaseReadiness(project: Pick<
+  Project,
+  'requirements' | 'acceptanceCriteria' | 'risks' | 'scenarioGroups' | 'changeProposals' | 'tasks' | 'implementationEvidence'
+>): ReleaseReadinessReport {
+  const coverage = calculateProofChainCoverage(project);
+  const activeReqs = project.requirements.filter((r) => r.category !== 'exclusion');
+  const criteria = project.acceptanceCriteria;
+  const tasks = project.tasks || [];
+  const evidence = project.implementationEvidence || [];
+
+  const failedTestsCount = criteria.filter((c) => c.executionStatus === 'Failed').length;
+  const notExecutedTestsCount = criteria.filter((c) => c.executionStatus === 'Not Executed' || c.executionStatus === 'Blocked').length;
+  const outdatedItemsCount =
+    tasks.filter((t) => t.status === 'Outdated').length +
+    evidence.filter((e) => e.status === 'Outdated').length;
+  const pendingEvidenceCount = evidence.filter((e) => e.status === 'Submitted' || e.status === 'Pending Review').length;
+  const openCriticalRisks = project.risks.filter((r) => r.status === 'Open' && r.score >= 16).length;
+  const conflictsCount = activeReqs.filter((r) => r.status === 'Conflicting').length;
+  const missingCount = activeReqs.filter((r) => r.status === 'Missing').length;
+  const pendingChanges = project.changeProposals.filter((c) => c.status === 'Pending Review').length;
+
+  const blockers: string[] = [];
+  if (activeReqs.length === 0) blockers.push('No active requirements defined.');
+  if (conflictsCount > 0) blockers.push(`${conflictsCount} conflicting requirement(s) unresolved.`);
+  if (missingCount > 0) blockers.push(`${missingCount} missing decision(s) unresolved.`);
+  if (failedTestsCount > 0) blockers.push(`${failedTestsCount} failed test case(s) block release.`);
+  if (outdatedItemsCount > 0) blockers.push(`${outdatedItemsCount} task/evidence node(s) marked Outdated after change.`);
+  if (notExecutedTestsCount > 0) blockers.push(`${notExecutedTestsCount} test case(s) not executed or blocked.`);
+  if (pendingEvidenceCount > 0) blockers.push(`${pendingEvidenceCount} implementation evidence item(s) awaiting verification.`);
+  if (openCriticalRisks > 0) blockers.push(`${openCriticalRisks} critical risk(s) remain open.`);
+  if (pendingChanges > 0) blockers.push(`${pendingChanges} change proposal(s) pending review.`);
+  if (coverage.gaps.withoutCriteria.length > 0) blockers.push(`${coverage.gaps.withoutCriteria.length} requirement(s) lack acceptance criteria.`);
+  if (coverage.gaps.withoutTasks.length > 0) blockers.push(`${coverage.gaps.withoutTasks.length} requirement(s) lack linked development tasks.`);
+
+  const specScore = calculateReadiness(project).overallScore;
+  const proofScore = coverage.verifiedPct;
+  const outdatedPenalty = Math.min(30, outdatedItemsCount * 10);
+  const failedPenalty = Math.min(40, failedTestsCount * 20);
+  const score = Math.max(
+    0,
+    Math.min(100, Math.round(specScore * 0.4 + proofScore * 0.6) - outdatedPenalty - failedPenalty)
+  );
+
+  const isReleaseReady =
+    activeReqs.length > 0 &&
+    coverage.fullyVerified === activeReqs.length &&
+    failedTestsCount === 0 &&
+    outdatedItemsCount === 0 &&
+    conflictsCount === 0 &&
+    missingCount === 0 &&
+    openCriticalRisks === 0 &&
+    pendingChanges === 0;
+
+  const label: ReleaseReadinessReport['label'] = isReleaseReady
+    ? 'Release Ready'
+    : conflictsCount > 0 || missingCount > 0 || failedTestsCount > 0 || outdatedItemsCount > 0 || openCriticalRisks > 0
+    ? 'Blocked'
+    : 'Needs Verification';
+
+  return {
+    isReleaseReady,
+    label,
+    score,
+    verifiedRequirements: coverage.fullyVerified,
+    totalActiveRequirements: activeReqs.length,
+    failedTestsCount,
+    notExecutedTestsCount,
+    outdatedItemsCount,
+    pendingEvidenceCount,
+    blockers,
+  };
+}
+
+/**
+ * Marks linked tasks, evidence, and acceptance criteria as outdated / re-verification needed
+ * whenever a requirement changes in scope. Returns updated collections and affected IDs.
+ */
+export function invalidateProofChainForRequirements(
+  impactedReqIds: string[],
+  criteria: AcceptanceCriterion[],
+  tasks: DevelopmentTask[],
+  evidence: ImplementationEvidence[]
+): {
+  nextCriteria: AcceptanceCriterion[];
+  nextTasks: DevelopmentTask[];
+  nextEvidence: ImplementationEvidence[];
+  impactedTaskIds: string[];
+  impactedEvidenceIds: string[];
+  impactedCriterionIds: string[];
+} {
+  const reqSet = new Set(impactedReqIds);
+  const now = new Date().toISOString();
+  const impactedTaskIds: string[] = [];
+  const impactedEvidenceIds: string[] = [];
+  const impactedCriterionIds: string[] = [];
+
+  const nextTasks = tasks.map((t) => {
+    if (reqSet.has(t.requirementId)) {
+      impactedTaskIds.push(t.id);
+      return { ...t, status: 'Outdated' as const, updatedAt: now };
+    }
+    return t;
+  });
+
+  const taskSet = new Set(impactedTaskIds);
+  const nextEvidence = evidence.map((e) => {
+    if (reqSet.has(e.requirementId) || (e.taskId && taskSet.has(e.taskId))) {
+      impactedEvidenceIds.push(e.id);
+      return { ...e, status: 'Outdated' as const };
+    }
+    return e;
+  });
+
+  const nextCriteria = criteria.map((c) => {
+    if (reqSet.has(c.requirementId)) {
+      impactedCriterionIds.push(c.id);
+      return { ...c, executionStatus: 'Not Executed' as const, approvalStatus: 'Pending' as const };
+    }
+    return c;
+  });
+
+  return {
+    nextCriteria,
+    nextTasks,
+    nextEvidence,
+    impactedTaskIds,
+    impactedEvidenceIds,
+    impactedCriterionIds,
+  };
 }
 
 /* ── 8. Honest Deterministic Demo Analyzer (when offline / Demo Mode) ── */

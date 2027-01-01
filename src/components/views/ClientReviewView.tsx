@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { Check, CheckCircle2, CircleHelp, Copy, Globe2, MessageSquare, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, CircleHelp, Copy, Globe2, MessageSquare, RefreshCw, XCircle } from 'lucide-react';
 import type { Project, Requirement } from '../../types/buildsignal';
 import { StatusText } from '../shared/UiPrimitives';
 
 export function ClientReviewView({
   project,
   isPublicReviewSession,
+  canManageReviewToken,
+  onRotateReviewToken,
   onClientDecision,
   onSelectScenario,
   onAddComment,
@@ -13,6 +15,8 @@ export function ClientReviewView({
 }: {
   project: Project;
   isPublicReviewSession?: boolean;
+  canManageReviewToken?: boolean;
+  onRotateReviewToken?: () => void;
   onClientDecision: (reqId: string, approval: NonNullable<Requirement['clientApproval']>) => void;
   onSelectScenario: (scenarioId: string, optionId: string) => void;
   onAddComment: (msg: string, relatedRequirementId?: string, authorName?: string) => void;
@@ -67,18 +71,30 @@ export function ClientReviewView({
                 ? 'Your approvals and comments save directly to the project owner’s server record via this secure token.'
                 : project.isDemo
                 ? 'Save a copy to your account to generate a live server-synced share link for real external clients.'
-                : 'Share this link with your client. Their approvals and comments sync straight back to your server record.'}
+                : 'Share this link with your client. Links expire after 30 days and can be rotated anytime.'}
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={handleCopyLink}
-          className="btn-spring inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F0E0D] bg-[#FFFFFF] border border-[#D4CEC4] rounded-xl hover:bg-[#F2F0EB] whitespace-nowrap shrink-0"
-        >
-          {copiedLink ? <Check className="w-3.5 h-3.5 text-[#0F0E0D]" /> : <Copy className="w-3.5 h-3.5" />}
-          {copiedLink ? 'Copied!' : 'Copy Review Link'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {canManageReviewToken && onRotateReviewToken && (
+            <button
+              type="button"
+              onClick={onRotateReviewToken}
+              className="btn-spring inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#4F4B45] bg-[#FFFFFF] border border-[#D4CEC4] rounded-xl hover:text-[#0F0E0D] hover:bg-[#F2F0EB] whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Rotate Link
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleCopyLink}
+            className="btn-spring inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F0E0D] bg-[#FFFFFF] border border-[#D4CEC4] rounded-xl hover:bg-[#F2F0EB] whitespace-nowrap shrink-0"
+          >
+            {copiedLink ? <Check className="w-3.5 h-3.5 text-[#0F0E0D]" /> : <Copy className="w-3.5 h-3.5" />}
+            {copiedLink ? 'Copied!' : 'Copy Review Link'}
+          </button>
+        </div>
       </div>
 
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">

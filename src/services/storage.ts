@@ -13,7 +13,7 @@ export interface AppSettings {
 const DEFAULT_SETTINGS: AppSettings = {
   aiConsentGranted: true,
   preferDemoMode: false,
-  activeProjectId: 'proj-transit-demo',
+  activeProjectId: 'proj-delivery-demo',
 };
 
 export function loadProjects(): Project[] {
@@ -35,14 +35,23 @@ export function loadProjects(): Project[] {
       tasks: Array.isArray(p.tasks) ? p.tasks : [],
       implementationEvidence: Array.isArray(p.implementationEvidence) ? p.implementationEvidence : [],
     }));
-    const hasTransitDemo = normalized.some((p) => p.id === 'proj-transit-demo');
-    if (!hasTransitDemo) {
-      const transit = createSampleProjects().find((p) => p.id === 'proj-transit-demo');
-      if (transit) {
-        const merged = [transit, ...normalized];
-        saveProjects(merged);
-        return merged;
-      }
+
+    const samples = createSampleProjects();
+    const missingDemos = samples.filter((demo) => {
+      const demoLower = demo.name.trim().toLowerCase();
+      return !normalized.some((existing) => {
+        if (existing.id === demo.id) return true;
+        const existingLower = existing.name.trim().toLowerCase();
+        if (existingLower === demoLower) return true;
+        if (demo.id === 'proj-chaiconnect-demo' && existingLower === 'chai') return true;
+        return false;
+      });
+    });
+
+    if (missingDemos.length > 0) {
+      const merged = [...normalized, ...missingDemos];
+      saveProjects(merged);
+      return merged;
     }
     return normalized;
   } catch {

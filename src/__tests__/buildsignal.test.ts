@@ -1,6 +1,8 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   analyzeRequestDeterministic,
   buildDefaultDependencies,
@@ -33,18 +35,7 @@ import {
 import { createSampleProjects } from '../data/samples';
 import { runEvaluationSuite } from '../data/evaluation';
 import { AIAnalysisResponseSchema, AICriteriaResponseSchema } from '../types/buildsignal';
-import {
-  authenticateUser,
-  deleteProjectForOwner,
-  getPublicReviewProject,
-  getUserBySessionToken,
-  hashPassword,
-  issueSessionToken,
-  registerUser,
-  revokeSessionToken,
-  upsertProjectForOwner,
-  verifyPassword,
-} from '../../server/authStore';
+import { BuildSignalStore, hashPassword, verifyPassword } from '../../server/authStore';
 import { MAX_UPLOAD_BYTES, parseUploadedDocumentBuffer } from '../../server/contextEngine';
 
 const getEcom = () => createSampleProjects().find((p) => p.id === 'proj-ecommerce-demo')!;
@@ -285,34 +276,36 @@ describe('ProofChain Intelligence & Flagship Transit Demo', () => {
 });
 
 describe('Server Auth Store & Owner Isolation', () => {
-  const dataDir = path.resolve(process.cwd(), '.buildsignal-data');
-  const dbPath = path.resolve(dataDir, 'store.json');
-  const hadStoreBefore = fs.existsSync(dbPath);
-  const originalStore = hadStoreBefore ? fs.readFileSync(dbPath, 'utf-8') : null;
+  let tmpDir: string;
+  let dbPath: string;
+  let store: BuildSignalStore;
+
+  beforeAll(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'buildsignal-unit-auth-'));
+    dbPath = path.resolve(tmpDir, 'buildsignal.db');
+    store = new BuildSignalStore(tmpDir);
+  });
 
   afterAll(() => {
-    if (hadStoreBefore && originalStore !== null) {
-      fs.writeFileSync(dbPath, originalStore, 'utf-8');
-    } else if (fs.existsSync(dataDir)) {
-      fs.rmSync(dataDir, { recursive: true, force: true });
-    }
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('hashes and verifies passwords with per-user scrypt salt', () => {
-    const hashed = hashPassword('strong-pass-123');
+  it('hashes and verifies passwords with per-user scrypt salt', async () => {
+    const hashed = await hashPassword('strong-pass-123');
     expect(hashed.hash).not.toContain('strong-pass-123');
-    expect(verifyPassword('strong-pass-123', hashed.salt, hashed.hash)).toBe(true);
-    expect(verifyPassword('wrong-pass', hashed.salt, hashed.hash)).toBe(false);
+    expect(await verifyPassword('strong-pass-123', hashed.salt, hashed.hash)).toBe(true);
+    expect(await verifyPassword('wrong-pass', hashed.salt, hashed.hash)).toBe(false);
   });
 
-  it('enforces cross-owner isolation and strips private metadata from public review links', () => {
+  it('enforces cross-owner isolation and strips private metadata from public review links', async () => {
     const suffix = Date.now();
-    const alice = registerUser({
+    const alice = await store.registerUser({
       email: `alice.${suffix}@example.test`,
       displayName: 'Alice Test',
       password: 'password-alice-1',
     });
-    const bob = registerUser({
+    const bob = await store.registerUser({
       email: `bob.${suffix}@example.test`,
       displayName: 'Bob Test',
       password: 'password-bob-123',
@@ -320,7 +313,7 @@ describe('Server Auth Store & Owner Isolation', () => {
     expect('user' in alice && 'user' in bob).toBe(true);
     if (!('user' in alice) || !('user' in bob)) return;
 
-    const authCheck = authenticateUser({ email: alice.user.email, password: 'password-alice-1' });
+    const authCheck = await store.authenticateUser({ email: alice.user.email, password: 'password-alice-1' });
     expect('token' in authCheck).toBe(true);
 
     const transit = getTransit();
@@ -330,30 +323,36 @@ describe('Server Auth Store & Owner Isolation', () => {
       reviewToken: `tok-${suffix}`,
       isDemo: false,
     };
-    const saved = upsertProjectForOwner(alice.user.id, ownedProject);
+    const saved = store.upsertProjectForOwner(alice.user.id, ownedProject);
     expect('ok' in saved && saved.ok).toBe(true);
+    if (!('ok' in saved)) return;
+
+    // Server issues high-entropy reviewToken rather than trusting weak client string
+    expect(saved.project.reviewToken).not.toBe(ownedProject.reviewToken);
+    expect(saved.project.reviewToken.startsWith('bs_')).toBe(true);
 
     // Bob must be blocked (403) from overwriting or deleting Alice's project
-    const bobEdit = upsertProjectForOwner(bob.user.id, ownedProject);
+    const bobEdit = store.upsertProjectForOwner(bob.user.id, saved.project);
     expect('status' in bobEdit && bobEdit.status).toBe(403);
-    const bobDelete = deleteProjectForOwner(bob.user.id, ownedProject.id);
+    const bobDelete = store.deleteProjectForOwner(bob.user.id, ownedProject.id);
     expect('status' in bobDelete && bobDelete.status).toBe(403);
 
     // Public review route strips ownerId and email
-    const pub = getPublicReviewProject(ownedProject.reviewToken);
-    expect(pub).not.toBeNull();
-    expect(pub?.id).toBe(ownedProject.id);
-    expect(pub && 'ownerId' in pub).toBe(false);
-    expect(pub && 'email' in pub).toBe(false);
+    const pubResult = store.getPublicReviewProject(saved.project.reviewToken);
+    expect('project' in pubResult).toBe(true);
+    if (!('project' in pubResult)) return;
+    expect(pubResult.project.id).toBe(ownedProject.id);
+    expect('ownerId' in pubResult.project).toBe(false);
+    expect('email' in pubResult.project).toBe(false);
 
     // Alice can delete her own project
-    const aliceDelete = deleteProjectForOwner(alice.user.id, ownedProject.id);
+    const aliceDelete = store.deleteProjectForOwner(alice.user.id, ownedProject.id);
     expect('ok' in aliceDelete && aliceDelete.ok).toBe(true);
   });
 
-  it('persists only SHA-256 hashed session tokens on disk and revokes cleanly', () => {
+  it('persists only SHA-256 hashed session tokens in SQLite and revokes cleanly', async () => {
     const suffix = Date.now() + 7;
-    const reg = registerUser({
+    const reg = await store.registerUser({
       email: `sess.${suffix}@example.test`,
       displayName: 'Session Tester',
       password: 'strong-session-pass-9',
@@ -361,15 +360,23 @@ describe('Server Auth Store & Owner Isolation', () => {
     expect('user' in reg).toBe(true);
     if (!('user' in reg)) return;
 
-    const rawToken = issueSessionToken(reg.user.id);
-    expect(getUserBySessionToken(rawToken)?.id).toBe(reg.user.id);
+    const rawToken = store.issueSessionToken(reg.user.id);
+    expect(store.getUserBySessionToken(rawToken)?.id).toBe(reg.user.id);
+
+    const checkDb = new DatabaseSync(dbPath, { readOnly: true });
+    const sessionRow = checkDb.prepare('SELECT token_hash FROM sessions WHERE user_id = ?').get(reg.user.id) as
+      | { token_hash: string }
+      | undefined;
+    checkDb.close();
+    expect(sessionRow?.token_hash).toBeDefined();
+    expect(sessionRow?.token_hash).not.toBe(rawToken);
+    expect(sessionRow?.token_hash).toMatch(/^[a-f0-9]{64}$/);
 
     const diskRaw = fs.readFileSync(dbPath, 'utf-8');
     expect(diskRaw).not.toContain(rawToken);
-    expect(diskRaw).toContain('"schemaVersion": 2');
 
-    revokeSessionToken(rawToken);
-    expect(getUserBySessionToken(rawToken)).toBeNull();
+    store.revokeSessionToken(rawToken);
+    expect(store.getUserBySessionToken(rawToken)).toBeNull();
   });
 });
 

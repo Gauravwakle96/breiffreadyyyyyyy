@@ -81,12 +81,14 @@ import {
   apiPostPublicReviewComment,
   apiPostPublicReviewDecision,
   apiRegenerateBlueprintSection,
+  apiRotateReviewToken,
   apiSaveProject,
   fetchServerHealth,
   type AuthUser,
   type ServerHealth,
 } from './services/api';
 import {
+  AppErrorBoundary,
   ToastStack,
   type ToastMessage,
 } from './components/shared/UiPrimitives';
@@ -191,6 +193,10 @@ function makeVersion(project: Project, label: string, reason: string) {
   };
 }
 
+function appendVersion(versions: Project['versions'], entry: Project['versions'][number]) {
+  return [...versions, entry].slice(-25);
+}
+
 export default function App() {
   const [projects, setProjects] = useState<Project[]>(() => loadProjects());
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
@@ -205,7 +211,6 @@ export default function App() {
   const [busyTask, setBusyTask] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
-  const [authToken, setAuthToken] = useState<string | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [publicReviewToken, setPublicReviewToken] = useState<string | null>(null);
   const [busySection, setBusySection] = useState<string | null>(null);
@@ -218,10 +223,14 @@ export default function App() {
     }, 4500);
   };
 
-  // Persist projects and settings locally for Guest Demo Mode & offline resilience
+  // Persist ONLY local/guest projects in localStorage so private server-synced account projects never leak on shared browsers
   useEffect(() => {
-    saveProjects(projects);
-  }, [projects]);
+    if (authUser) {
+      saveProjects(projects.filter((p) => p.isDemo));
+    } else {
+      saveProjects(projects);
+    }
+  }, [projects, authUser]);
 
   useEffect(() => {
     saveSettings(settings);
@@ -232,15 +241,15 @@ export default function App() {
     fetchServerHealth().then(setHealth);
 
     // Restore persisted cookie session automatically on refresh
-    apiFetchMe('')
+    apiFetchMe()
       .then(async (data) => {
         if (data?.user) {
           setAuthUser(data.user);
-          const { projects: serverProjects } = await apiListProjects('').catch(() => ({ projects: [] as Project[] }));
+          const { projects: serverProjects } = await apiListProjects().catch(() => ({ projects: [] as Project[] }));
           if (serverProjects.length > 0) {
             setProjects((prev) => {
               const serverIds = new Set(serverProjects.map((sp) => sp.id));
-              return [...serverProjects, ...prev.filter((lp) => !serverIds.has(lp.id))];
+              return [...serverProjects, ...prev.filter((lp) => lp.isDemo && !serverIds.has(lp.id))];
             });
           }
         }
@@ -309,21 +318,26 @@ export default function App() {
       prev.map((p) => {
         if (p.id !== id) return p;
         const next = { ...updater(p), updatedAt: new Date().toISOString() };
-        if ((authToken || authUser) && !next.isDemo) {
-          apiSaveProject(authToken || '', next).catch((err) => {
-            notify(err instanceof Error ? `Server sync failed: ${err.message}` : 'Server sync failed.', 'error');
-          });
+        if (authUser && !next.isDemo) {
+          apiSaveProject(next)
+            .then(({ project: saved }) => {
+              if (saved.reviewToken !== next.reviewToken) {
+                setProjects((curr) => curr.map((item) => (item.id === saved.id ? { ...item, reviewToken: saved.reviewToken } : item)));
+              }
+            })
+            .catch((err) => {
+              notify(err instanceof Error ? `Server sync failed: ${err.message}` : 'Server sync failed.', 'error');
+            });
         }
         return next;
       })
     );
   };
 
-  const handleAuthenticated = async (user: AuthUser, token: string) => {
+  const handleAuthenticated = async (user: AuthUser) => {
     setAuthUser(user);
-    setAuthToken(token);
     try {
-      const { projects: serverProjects } = await apiListProjects(token);
+      const { projects: serverProjects } = await apiListProjects();
       if (serverProjects.length > 0) {
         setProjects((prev) => {
           const serverIds = new Set(serverProjects.map((sp) => sp.id));
@@ -338,30 +352,43 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    if (authToken) {
-      await apiLogout(authToken).catch(() => {});
-    }
-    setAuthToken(null);
+    await apiLogout().catch(() => {});
     setAuthUser(null);
-    notify('Signed out. Guest Demo Mode remains available locally.', 'info');
+    const localOnly = loadProjects();
+    setProjects(localOnly);
+    setSettings((s) => ({ ...s, activeProjectId: localOnly[0]?.id || 'proj-transit-demo' }));
+    notify('Signed out and cleared account projects from memory.', 'info');
   };
 
   const handleImportCurrentToServer = async () => {
-    if (!authToken || !activeProject) return;
+    if (!authUser || !activeProject) return;
     const copy: Project = {
       ...JSON.parse(JSON.stringify(activeProject)),
       id: activeProject.isDemo ? `proj-${Date.now()}` : activeProject.id,
       name: activeProject.isDemo ? `${activeProject.name} (Account Copy)` : activeProject.name,
-      reviewToken: activeProject.isDemo ? `bs-${Math.random().toString(36).slice(2, 10)}` : activeProject.reviewToken,
+      reviewToken: activeProject.reviewToken,
       isDemo: false,
     };
     try {
-      const { project: saved } = await apiSaveProject(authToken, copy);
+      const { project: saved } = await apiSaveProject(copy);
       setProjects((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
       setSettings((s) => ({ ...s, activeProjectId: saved.id }));
       notify(`Saved "${saved.name}" to your server account.`, 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Unable to save project to server.', 'error');
+    }
+  };
+
+  const handleRotateReviewToken = async () => {
+    if (!authUser || !activeProject || activeProject.isDemo) return;
+    try {
+      const res = await apiRotateReviewToken(activeProject.id);
+      setProjects((prev) =>
+        prev.map((p) => (p.id === activeProject.id ? { ...p, reviewToken: res.reviewToken } : p))
+      );
+      notify('Rotated client review link — previous share URL is now invalidated.', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to rotate review link.', 'error');
     }
   };
 
@@ -439,7 +466,11 @@ export default function App() {
     setShowNewModal(false);
     setActiveView('workspace');
     if (authUser) {
-      apiSaveProject(authToken || '', created).catch(() => {});
+      apiSaveProject(created)
+        .then(({ project: saved }) => {
+          setProjects((prev) => prev.map((p) => (p.id === saved.id ? saved : p)));
+        })
+        .catch(() => {});
     }
     notify(
       draft.documents.length > 0
@@ -489,8 +520,8 @@ export default function App() {
   const handleDeleteProject = (id: string) => {
     if (projects.length <= 1) return;
     const target = projects.find((p) => p.id === id);
-    if (authToken && target && !target.isDemo) {
-      apiDeleteProject(authToken, id).catch(() => {});
+    if (authUser && target && !target.isDemo) {
+      apiDeleteProject(id).catch(() => {});
     }
     const remaining = projects.filter((p) => p.id !== id);
     setProjects(remaining);
@@ -530,7 +561,7 @@ export default function App() {
             risks: res.risks,
             dependencies: res.dependencies,
             blueprint: { ...res.blueprint, overview: `${p.name} — ${res.blueprint.overview}` },
-            versions: [...p.versions, entry],
+            versions: appendVersion(p.versions, entry),
           };
         });
         notify('Deterministic Demo Analysis complete (clearly labeled local rules).', 'success');
@@ -607,7 +638,7 @@ export default function App() {
           risks: risks.length > 0 ? risks : p.risks,
           dependencies: deps,
           blueprint: bp,
-          versions: [...p.versions, entry],
+          versions: appendVersion(p.versions, entry),
         };
       });
 
@@ -759,7 +790,7 @@ export default function App() {
           },
           ...p.decisions,
         ],
-        versions: [...p.versions, entry],
+        versions: appendVersion(p.versions, entry),
       };
     });
     notify('Scenario selected — requirement updated, testability recalculated, snapshot saved.', 'success');
@@ -1022,7 +1053,7 @@ export default function App() {
           },
           ...p.decisions,
         ],
-        versions: [...p.versions, entry],
+        versions: appendVersion(p.versions, entry),
       };
     });
     notify(
@@ -1156,7 +1187,7 @@ export default function App() {
         tasks: JSON.parse(JSON.stringify(target.snapshot.tasks || [])),
         implementationEvidence: JSON.parse(JSON.stringify(target.snapshot.implementationEvidence || [])),
         blueprint: target.snapshot.blueprint ? JSON.parse(JSON.stringify(target.snapshot.blueprint)) : null,
-        versions: [...p.versions, entry],
+        versions: appendVersion(p.versions, entry),
       };
     });
     notify(`Restored snapshot from v${versionNumber}.`, 'success');
@@ -1551,6 +1582,7 @@ export default function App() {
 
         {/* Main Viewport */}
         <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8">
+          <AppErrorBoundary onResetView={() => navigate('overview')}>
           <Suspense
             fallback={
               <div className="flex items-center justify-center py-20 text-sm text-[#1F7A53] gap-2">
@@ -1738,6 +1770,8 @@ export default function App() {
               <ClientReviewView
                 project={activeProject}
                 isPublicReviewSession={Boolean(publicReviewToken && activeProject.reviewToken === publicReviewToken)}
+                canManageReviewToken={Boolean(authUser && !activeProject.isDemo && !publicReviewToken)}
+                onRotateReviewToken={handleRotateReviewToken}
                 onClientDecision={async (reqId, approval) => {
                   if (publicReviewToken && activeProject.reviewToken === publicReviewToken) {
                     try {
@@ -1835,14 +1869,13 @@ export default function App() {
               <SettingsView
                 settings={settings}
                 health={health}
-                authToken={authToken}
                 isSignedIn={Boolean(authUser)}
                 onUpdateSettings={(patch) => setSettings((s) => ({ ...s, ...patch }))}
                 onResetDemos={() => {
                   const fresh = resetToDemoProjects();
                   setProjects(fresh);
                   setSettings((s) => ({ ...s, activeProjectId: fresh[0].id }));
-                  notify('Reset to the 4 curated demo projects.', 'success');
+                  notify('Reset to the 6 curated judge demo projects.', 'success');
                 }}
                 onClearData={() => {
                   clearAllLocalData();
@@ -1859,6 +1892,7 @@ export default function App() {
               />
             )}
           </Suspense>
+          </AppErrorBoundary>
         </main>
       </div>
 
@@ -1873,7 +1907,7 @@ export default function App() {
         currentUser={authUser}
         onAuthenticated={handleAuthenticated}
         onSignOut={handleSignOut}
-        onImportLocalToAccount={authToken || authUser ? handleImportCurrentToServer : undefined}
+        onImportLocalToAccount={authUser ? handleImportCurrentToServer : undefined}
       />
       <ToastStack
         toasts={toasts}

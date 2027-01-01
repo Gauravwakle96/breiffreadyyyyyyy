@@ -194,71 +194,52 @@ export function ToastStack({
   );
 }
 
-/* ── Legacy New Project Draft interface kept exported for compatibility ── */
+/* ── Root ErrorBoundary so runtime or chunk load errors recover gracefully ── */
 
-export interface NewProjectDraft {
-  name: string;
-  category: string;
-  clientName: string;
-  description: string;
-  expectedDeadline: string;
-  budgetRange: string;
-  preferredTech: string;
-  complexity: 'Low' | 'Medium' | 'High' | 'Enterprise';
-  originalRequest: string;
-}
+export class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode; onResetView?: () => void },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode; onResetView?: () => void }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
 
-export function CreateProjectModal({
-  open,
-  onClose,
-  onCreate,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onCreate: (draft: NewProjectDraft) => void;
-}) {
-  const [name, setName] = useState('');
-  const [originalRequest, setOriginalRequest] = useState('');
-  if (!open) return null;
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F0E0D]/40 backdrop-blur-md p-4">
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (name.trim().length < 2 || originalRequest.trim().length < 12) return;
-          onCreate({
-            name: name.trim(),
-            category: 'General',
-            clientName: 'Customer',
-            description: originalRequest.trim().slice(0, 140),
-            expectedDeadline: 'TBD',
-            budgetRange: 'TBD',
-            preferredTech: 'Recommended',
-            complexity: 'Medium',
-            originalRequest: originalRequest.trim(),
-          });
-        }}
-        className="w-full max-w-lg glass-modal rounded-3xl p-6 space-y-4 check-pop"
-      >
-        <h2 className="text-lg font-bold text-[#0F0E0D]">Create Project</h2>
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Project Name"
-          className="w-full px-3.5 py-2 text-sm bg-white border border-[#D4CEC4] rounded-xl text-[#0F0E0D]"
-        />
-        <textarea
-          value={originalRequest}
-          onChange={(e) => setOriginalRequest(e.target.value)}
-          rows={4}
-          placeholder="Client request..."
-          className="w-full px-3.5 py-2 text-sm bg-white border border-[#D4CEC4] rounded-xl text-[#0F0E0D]"
-        />
-        <div className="flex justify-end gap-2.5">
-          <button type="button" onClick={onClose} className="btn-gloss-glass px-4 py-2 text-xs font-semibold rounded-full">Cancel</button>
-          <button type="submit" className="btn-obsidian px-4 py-2 text-xs font-bold rounded-full">Create</button>
+  static getDerivedStateFromError(error: Error) {
+    return {
+      hasError: true,
+      message: error?.message || 'An unexpected interface error occurred.',
+    };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="glass-modal rounded-3xl p-8 max-w-lg mx-auto my-12 text-center space-y-4">
+          <h2 className="text-lg font-bold text-[#0F0E0D]">View failed to render</h2>
+          <p className="text-xs text-[#4F4B45] leading-relaxed">{this.state.message}</p>
+          <div className="flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                this.setState({ hasError: false, message: '' });
+                this.props.onResetView?.();
+              }}
+              className="btn-obsidian px-4 py-2 text-xs font-bold rounded-full"
+            >
+              Return to Home
+            </button>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="btn-gloss-glass px-4 py-2 text-xs font-semibold rounded-full"
+            >
+              Reload App
+            </button>
+          </div>
         </div>
-      </form>
-    </div>
-  );
+      );
+    }
+    return this.props.children;
+  }
 }

@@ -1,8 +1,50 @@
 import path from 'node:path';
-import { createRequire } from 'node:module';
+import { Worker } from 'node:worker_threads';
+import { fileURLToPath } from 'node:url';
 import type { DocumentChunk, DocumentKind, ProjectDocument } from '../src/types/buildsignal.ts';
 
-function chunkDocumentText(
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const WORKER_URL = new URL('./parseWorker.mjs', import.meta.url);
+
+export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_UNCOMPRESSED_ZIP_BYTES = 25 * 1024 * 1024; // 25 MB decompression cap
+export const MAX_ZIP_ENTRIES = 400;
+export const PARSE_TIMEOUT_MS = 12_000;
+export const MAX_CONCURRENT_PARSES = 4;
+export const ALLOWED_EXTENSIONS = new Set(['.txt', '.md', '.csv', '.pdf', '.docx']);
+
+let activeParseCount = 0;
+
+export interface ParsedDocumentError {
+  status: number;
+  code: string;
+  error: string;
+}
+
+function sanitizeFileName(raw: string): string {
+  const base = path.basename(raw || 'document.txt').replace(/[^\w.\- ()]/g, '_').trim();
+  return base.slice(0, 120) || 'document.txt';
+}
+
+function detectKind(ext: string): DocumentKind | null {
+  switch (ext) {
+    case '.txt':
+      return 'txt';
+    case '.md':
+      return 'md';
+    case '.csv':
+      return 'csv';
+    case '.pdf':
+      return 'pdf';
+    case '.docx':
+      return 'docx';
+    default:
+      return null;
+  }
+}
+
+export function chunkDocumentText(
   docId: string,
   docName: string,
   rawText: string,
@@ -46,37 +88,158 @@ function chunkDocumentText(
   return chunks;
 }
 
-const require = createRequire(import.meta.url);
-
-export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
-export const ALLOWED_EXTENSIONS = new Set(['.txt', '.md', '.csv', '.pdf', '.docx']);
-
-export interface ParsedDocumentError {
-  status: number;
-  code: string;
-  error: string;
-}
-
-function sanitizeFileName(raw: string): string {
-  const base = path.basename(raw || 'document.txt').replace(/[^\w.\- ()]/g, '_').trim();
-  return base.slice(0, 120) || 'document.txt';
-}
-
-function detectKind(ext: string): DocumentKind | null {
-  switch (ext) {
-    case '.txt':
-      return 'txt';
-    case '.md':
-      return 'md';
-    case '.csv':
-      return 'csv';
-    case '.pdf':
-      return 'pdf';
-    case '.docx':
-      return 'docx';
-    default:
-      return null;
+/**
+ * Inspect ZIP magic bytes and Central Directory metadata before passing DOCX buffers to mammoth.
+ * Blocks disguised non-ZIP payloads, excessive entry counts, and decompression bombs.
+ */
+export function verifyDocxArchiveSafety(buffer: Buffer): { ok: true } | { ok: false; error: string } {
+  if (buffer.length < 22 || buffer.readUInt32LE(0) !== 0x04034b50) {
+    return { ok: false, error: 'File extension is .docx, but content does not match a valid DOCX archive signature.' };
   }
+
+  // Locate End of Central Directory (PK\x05\x06 = 0x06054b50) within final 65KB
+  const minOffset = Math.max(0, buffer.length - 65_557);
+  let eocdOffset = -1;
+  for (let i = buffer.length - 22; i >= minOffset; i--) {
+    if (buffer.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) {
+    return { ok: false, error: 'DOCX archive directory metadata is missing or corrupted.' };
+  }
+
+  const totalEntries = buffer.readUInt16LE(eocdOffset + 10);
+  const cdOffset = buffer.readUInt32LE(eocdOffset + 16);
+  if (totalEntries === 0 || totalEntries > MAX_ZIP_ENTRIES) {
+    return { ok: false, error: `DOCX archive entry count (${totalEntries}) is invalid or exceeds safety limits.` };
+  }
+  if (cdOffset >= eocdOffset) {
+    return { ok: false, error: 'DOCX central directory offset is invalid.' };
+  }
+
+  let cursor = cdOffset;
+  let totalUncompressed = 0;
+  let hasDocumentXml = false;
+
+  for (let entry = 0; entry < totalEntries; entry++) {
+    if (cursor + 46 > eocdOffset || buffer.readUInt32LE(cursor) !== 0x02014b50) {
+      return { ok: false, error: 'DOCX central directory structure failed verification.' };
+    }
+    const uncompressedSize = buffer.readUInt32LE(cursor + 24);
+    const nameLen = buffer.readUInt16LE(cursor + 28);
+    const extraLen = buffer.readUInt16LE(cursor + 30);
+    const commentLen = buffer.readUInt16LE(cursor + 32);
+
+    if (cursor + 46 + nameLen > eocdOffset) {
+      return { ok: false, error: 'DOCX entry header extends past directory boundary.' };
+    }
+    const entryName = buffer.subarray(cursor + 46, cursor + 46 + nameLen).toString('utf8');
+    if (entryName.includes('..')) {
+      return { ok: false, error: 'DOCX archive contains unsafe relative path entries.' };
+    }
+    if (entryName === 'word/document.xml') {
+      hasDocumentXml = true;
+    }
+    totalUncompressed += uncompressedSize;
+    if (totalUncompressed > MAX_UNCOMPRESSED_ZIP_BYTES) {
+      return { ok: false, error: 'DOCX uncompressed size exceeds the 25 MB safety limit.' };
+    }
+    cursor += 46 + nameLen + extraLen + commentLen;
+  }
+
+  if (!hasDocumentXml) {
+    return { ok: false, error: 'Archive does not appear to be a valid Word (.docx) document.' };
+  }
+  return { ok: true };
+}
+
+export function verifyMagicSignature(kind: DocumentKind, buffer: Buffer): { ok: true } | { ok: false; code: string; error: string } {
+  if (kind === 'txt' || kind === 'md' || kind === 'csv') {
+    // Reject binary payloads anywhere in text buffers
+    if (buffer.includes(0)) {
+      return {
+        ok: false,
+        code: 'BINARY_CONTENT',
+        error: 'File appears to contain binary data rather than plain text.',
+      };
+    }
+    return { ok: true };
+  }
+
+  if (kind === 'pdf') {
+    const headerSample = buffer.subarray(0, Math.min(1024, buffer.length)).toString('ascii');
+    if (!headerSample.includes('%PDF-')) {
+      return {
+        ok: false,
+        code: 'INVALID_MAGIC_BYTES',
+        error: 'File extension is .pdf, but content does not start with a valid %PDF- signature.',
+      };
+    }
+    return { ok: true };
+  }
+
+  if (kind === 'docx') {
+    const check = verifyDocxArchiveSafety(buffer);
+    if (!check.ok) {
+      return {
+        ok: false,
+        code: 'UNSAFE_ARCHIVE',
+        error: check.error,
+      };
+    }
+    return { ok: true };
+  }
+
+  return { ok: true };
+}
+
+function runWorkerParse(kind: 'pdf' | 'docx', buffer: Buffer): Promise<{ text: string; pageCount?: number }> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(WORKER_URL, {
+      workerData: { kind, buffer },
+      resourceLimits: {
+        maxOldGenerationSizeMb: 256,
+        maxYoungGenerationSizeMb: 64,
+      },
+    });
+
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      worker.terminate().catch(() => {});
+      reject(new Error('PARSE_TIMEOUT'));
+    }, PARSE_TIMEOUT_MS);
+
+    worker.once('message', (msg: { ok?: boolean; text?: string; pageCount?: number; error?: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (msg?.ok) {
+        resolve({ text: msg.text || '', pageCount: msg.pageCount });
+      } else {
+        reject(new Error(msg?.error || 'Parser error'));
+      }
+    });
+
+    worker.once('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+
+    worker.once('exit', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code !== 0) {
+        reject(new Error(`Parser worker exited with status ${code}`));
+      }
+    });
+  });
 }
 
 export async function parseUploadedDocumentBuffer(input: {
@@ -112,68 +275,61 @@ export async function parseUploadedDocumentBuffer(input: {
     };
   }
 
+  const sigCheck = verifyMagicSignature(kind, input.buffer);
+  if (!sigCheck.ok) {
+    return {
+      status: sigCheck.code === 'BINARY_CONTENT' ? 400 : 422,
+      code: sigCheck.code,
+      error: sigCheck.error,
+    };
+  }
+
   let extractedText = '';
   let pageCount: number | undefined;
 
-  try {
-    if (kind === 'txt' || kind === 'md' || kind === 'csv') {
-      // Reject likely binary blobs disguised as text
-      const sample = input.buffer.subarray(0, Math.min(2048, input.buffer.length));
-      if (sample.includes(0)) {
+  if (kind === 'txt' || kind === 'md' || kind === 'csv') {
+    extractedText = input.buffer.toString('utf8');
+    if (kind === 'csv') {
+      const lines = extractedText.split(/\r?\n/).filter((l) => l.trim().length > 0);
+      extractedText = lines.slice(0, 400).join('\n');
+    }
+  } else if (kind === 'pdf' || kind === 'docx') {
+    if (activeParseCount >= MAX_CONCURRENT_PARSES) {
+      return {
+        status: 503,
+        code: 'PARSER_BUSY',
+        error: 'Document parser is handling peak load. Please retry in a few seconds.',
+      };
+    }
+    activeParseCount += 1;
+    try {
+      const res = await runWorkerParse(kind, input.buffer);
+      extractedText = res.text;
+      pageCount = res.pageCount;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Parser error';
+      if (message === 'PARSE_TIMEOUT') {
+        return {
+          status: 408,
+          code: 'PARSE_TIMEOUT',
+          error: `Parsing "${safeName}" exceeded the ${PARSE_TIMEOUT_MS / 1000}s time limit.`,
+        };
+      }
+      if (/password|encrypted/i.test(message)) {
         return {
           status: 400,
-          code: 'BINARY_CONTENT',
-          error: 'File appears to contain binary data rather than plain text.',
+          code: 'ENCRYPTED_FILE',
+          error: 'This file is password-protected or encrypted and cannot be read.',
         };
       }
-      extractedText = input.buffer.toString('utf8');
-      if (kind === 'csv') {
-        const lines = extractedText.split(/\r?\n/).filter((l) => l.trim().length > 0);
-        extractedText = lines.slice(0, 400).join('\n');
-      }
-    } else if (kind === 'pdf') {
-      const { PDFParse } = require('pdf-parse') as {
-        PDFParse: new (opts: { data: Buffer | Uint8Array }) => {
-          getText: () => Promise<{ text?: string; total?: number; pages?: unknown[] }>;
-          destroy?: () => Promise<void>;
-        };
-      };
-      const parser = new PDFParse({ data: new Uint8Array(input.buffer) });
-      try {
-        const result = await parser.getText();
-        extractedText = typeof result?.text === 'string' ? result.text : '';
-        pageCount =
-          typeof result?.total === 'number'
-            ? result.total
-            : Array.isArray(result?.pages)
-              ? result.pages.length
-              : undefined;
-      } finally {
-        if (typeof parser.destroy === 'function') {
-          await parser.destroy().catch(() => {});
-        }
-      }
-    } else if (kind === 'docx') {
-      const mammoth = require('mammoth') as {
-        extractRawText: (opts: { buffer: Buffer }) => Promise<{ value?: string }>;
-      };
-      const result = await mammoth.extractRawText({ buffer: input.buffer });
-      extractedText = typeof result?.value === 'string' ? result.value : '';
-    }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Parser error';
-    if (/password|encrypted/i.test(message)) {
       return {
-        status: 400,
-        code: 'ENCRYPTED_FILE',
-        error: 'This file is password-protected or encrypted and cannot be read.',
+        status: 422,
+        code: 'PARSE_FAILED',
+        error: `Could not extract readable text from "${safeName}". Verify the file is not corrupted.`,
       };
+    } finally {
+      activeParseCount = Math.max(0, activeParseCount - 1);
     }
-    return {
-      status: 422,
-      code: 'PARSE_FAILED',
-      error: `Could not extract readable text from "${safeName}". Verify the file is not corrupted.`,
-    };
   }
 
   const normalizedText = extractedText.replace(/\r\n/g, '\n').replace(/\u0000/g, '').trim();
@@ -185,7 +341,7 @@ export async function parseUploadedDocumentBuffer(input: {
     };
   }
 
-  // Cap stored extracted text per document at 40,000 chars to keep memory & local persistence predictable
+  // Cap stored extracted text per document at 40,000 chars to keep memory & DB persistence bounded
   const cappedText = normalizedText.slice(0, 40_000);
   const docId = `DOC-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const chunks: DocumentChunk[] = chunkDocumentText(docId, safeName, cappedText, 900, 120);

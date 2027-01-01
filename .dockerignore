@@ -1,0 +1,9 @@
+node_modules
+dist
+.git
+.buildsignal-data
+.env
+.env.local
+.env.*.local
+*.log
+.aistudio

@@ -22,6 +22,8 @@ export class ApiClientError extends Error {
   }
 }
 
+const CSRF_HEADER = { 'X-Requested-With': 'BuildSignal' } as const;
+
 async function postJson<T>(url: string, body: unknown, timeoutMs = 120000): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -29,7 +31,8 @@ async function postJson<T>(url: string, body: unknown, timeoutMs = 120000): Prom
   try {
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', ...CSRF_HEADER },
       body: JSON.stringify(body),
       signal: controller.signal,
     });
@@ -58,12 +61,19 @@ async function postJson<T>(url: string, body: unknown, timeoutMs = 120000): Prom
 }
 
 export async function fetchServerHealth(): Promise<ServerHealth> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    const res = await fetch('/api/health');
+    const res = await fetch('/api/health', {
+      credentials: 'include',
+      signal: controller.signal,
+    });
     if (!res.ok) return { ok: false, geminiConfigured: false, model: 'unknown' };
     return (await res.json()) as ServerHealth;
   } catch {
     return { ok: false, geminiConfigured: false, model: 'offline' };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -105,6 +115,8 @@ export async function apiUploadDocument(file: File): Promise<ProjectDocument> {
   try {
     const res = await fetch('/api/documents/parse', {
       method: 'POST',
+      credentials: 'include',
+      headers: { ...CSRF_HEADER },
       body: form,
       signal: controller.signal,
     });
@@ -126,33 +138,44 @@ export async function apiUploadDocument(file: File): Promise<ProjectDocument> {
 }
 
 export async function apiFetchAiUsage(): Promise<AiUsageSnapshot> {
-  const res = await fetch('/api/ai/usage');
-  if (!res.ok) {
-    throw new ApiClientError('Could not fetch AI usage metrics.', res.status, 'USAGE_ERROR');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch('/api/ai/usage', {
+      credentials: 'include',
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new ApiClientError('Could not fetch AI usage metrics.', res.status, 'USAGE_ERROR');
+    }
+    return (await res.json()) as AiUsageSnapshot;
+  } finally {
+    clearTimeout(timer);
   }
-  return (await res.json()) as AiUsageSnapshot;
 }
 
-export async function apiUpdateAiConfig(
-  patch: {
-    activeModel?: 'gemini-helium' | 'gemini-3.5-flash-lite';
-    usageLimitPerHour?: number;
-  },
-  token?: string | null
-): Promise<AiUsageSnapshot> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch('/api/ai/config', {
-    method: 'PATCH',
-    headers,
-    credentials: 'include',
-    body: JSON.stringify(patch),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new ApiClientError(data?.error || 'Could not update AI configuration.', res.status, data?.code || 'CONFIG_ERROR');
+export async function apiUpdateAiConfig(patch: {
+  activeModel?: 'gemini-helium' | 'gemini-3.5-flash-lite';
+  usageLimitPerHour?: number;
+}): Promise<AiUsageSnapshot> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const res = await fetch('/api/ai/config', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...CSRF_HEADER },
+      credentials: 'include',
+      body: JSON.stringify(patch),
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new ApiClientError(data?.error || 'Could not update AI configuration.', res.status, data?.code || 'CONFIG_ERROR');
+    }
+    return data as AiUsageSnapshot;
+  } finally {
+    clearTimeout(timer);
   }
-  return data as AiUsageSnapshot;
 }
 
 export interface DomainIntelApiResult {
@@ -346,29 +369,28 @@ export async function apiGenerateBlueprint(project: Project) {
   });
 }
 
-/* ── Account Auth & Owner-Scoped Server Persistence (token stays in JS memory only) ── */
+/* ── Account Auth & Owner-Scoped Persistence (HttpOnly cookie + CSRF header, zero raw tokens in JS) ── */
 
 export interface AuthUser {
   id: string;
   email: string;
   displayName: string;
+  role?: 'member' | 'admin';
   createdAt: string;
 }
 
 export interface AuthSessionResponse {
   user: AuthUser;
-  token: string;
 }
 
 async function authedJson<T>(
   url: string,
-  opts: { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; token?: string | null; body?: unknown; timeoutMs?: number }
+  opts: { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; body?: unknown; timeoutMs?: number }
 ): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 15000);
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...CSRF_HEADER };
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-  if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
 
   try {
     const res = await fetch(url, {
@@ -403,30 +425,42 @@ export function apiLogin(input: { email: string; password: string }) {
   return authedJson<AuthSessionResponse>('/api/auth/login', { method: 'POST', body: input });
 }
 
-export function apiLogout(token: string) {
-  return authedJson<{ ok: boolean }>('/api/auth/logout', { method: 'POST', token });
+export function apiLogout() {
+  return authedJson<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
 }
 
-export function apiFetchMe(token: string) {
-  return authedJson<{ user: AuthUser }>('/api/auth/me', { method: 'GET', token });
+export function apiFetchMe() {
+  return authedJson<{ user: AuthUser }>('/api/auth/me', { method: 'GET' });
 }
 
-export function apiListProjects(token: string) {
-  return authedJson<{ projects: Project[] }>('/api/projects', { method: 'GET', token });
+export function apiListProjects() {
+  return authedJson<{ projects: Project[] }>('/api/projects', { method: 'GET' });
 }
 
-export function apiSaveProject(token: string, project: Project) {
+export function apiSaveProject(project: Project) {
   return authedJson<{ project: Project }>(`/api/projects/${encodeURIComponent(project.id)}`, {
     method: 'PUT',
-    token,
     body: { project },
   });
 }
 
-export function apiDeleteProject(token: string, projectId: string) {
+export function apiRotateReviewToken(projectId: string) {
+  return authedJson<{ ok: true; reviewToken: string; expiresAt: string }>(
+    `/api/projects/${encodeURIComponent(projectId)}/review-token/rotate`,
+    { method: 'POST' }
+  );
+}
+
+export function apiRevokeReviewToken(projectId: string, revoked: boolean) {
+  return authedJson<{ ok: true; revoked: boolean }>(
+    `/api/projects/${encodeURIComponent(projectId)}/review-token/revoke`,
+    { method: 'POST', body: { revoked } }
+  );
+}
+
+export function apiDeleteProject(projectId: string) {
   return authedJson<{ ok: boolean }>(`/api/projects/${encodeURIComponent(projectId)}`, {
     method: 'DELETE',
-    token,
   });
 }
 

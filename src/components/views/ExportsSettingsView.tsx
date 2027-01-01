@@ -197,7 +197,6 @@ function MetricBox({ label, value, accent = 'text-[#0F0E0D]' }: { label: string;
 export function SettingsView({
   settings,
   health,
-  authToken,
   isSignedIn,
   onUpdateSettings,
   onResetDemos,
@@ -206,7 +205,6 @@ export function SettingsView({
 }: {
   settings: AppSettings;
   health: ServerHealth;
-  authToken: string | null;
   isSignedIn: boolean;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onResetDemos: () => void;
@@ -234,25 +232,25 @@ export function SettingsView({
 
   useEffect(() => {
     loadUsage();
-  }, []);
+  }, [isSignedIn]);
 
   const handleUpdateModel = async (activeModel: 'gemini-helium' | 'gemini-3.5-flash-lite') => {
     try {
-      const next = await apiUpdateAiConfig({ activeModel }, authToken);
+      const next = await apiUpdateAiConfig({ activeModel });
       setUsage(next);
-      onNotify(`Switched active Gemini model to ${activeModel}.`, 'success');
+      onNotify(`Switched your active Gemini model to ${activeModel}.`, 'success');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Sign in to change server AI config.', 'error');
+      onNotify(err instanceof Error ? err.message : 'Sign in to change your server AI config.', 'error');
     }
   };
 
   const handleSaveCap = async () => {
     try {
-      const next = await apiUpdateAiConfig({ usageLimitPerHour: Math.max(10, Math.min(500, capDraft)) }, authToken);
+      const next = await apiUpdateAiConfig({ usageLimitPerHour: Math.max(10, Math.min(500, capDraft)) });
       setUsage(next);
-      onNotify(`Updated hourly AI cap to ${next.usageLimitPerHour} req/hr.`, 'success');
+      onNotify(`Updated your hourly AI cap to ${next.usageLimitPerHour} req/hr.`, 'success');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Sign in to change server AI config.', 'error');
+      onNotify(err instanceof Error ? err.message : 'Sign in to change your server AI config.', 'error');
     }
   };
 
@@ -435,15 +433,15 @@ export function SettingsView({
       {/* Honesty Notes */}
       <section className="bg-[#F7F6F3] border border-[#E6E2DA] rounded-2xl p-5 space-y-1.5 text-xs text-[#4F4B45] leading-relaxed">
         <h2 className="text-sm font-bold text-[#0F0E0D]">Architecture &amp; Honesty Disclosure</h2>
-        <p>• Guest Demo Mode persists locally in your browser. Signed-in accounts persist to a server-side JSON store (`.buildsignal-data/store.json`) with `scrypt` password hashing, persisted SHA-256-hashed `HttpOnly` sessions, serialized write guards, and owner-scoped access checks.</p>
-        <p>• `PATCH /api/ai/config` requires authentication; public client review links expose only token-scoped fields without owner IDs or emails.</p>
-        <p>• For multi-instance cloud scaling, migrate `.buildsignal-data/store.json` to a hosted PostgreSQL/Cloud SQL or Firestore database.</p>
+        <p>• Guest Demo Mode persists locally in your browser. Signed-in accounts persist exclusively on the server in an ACID SQLite WAL database (`.buildsignal-data/buildsignal.db`) with async `scrypt` password hashing, hashed `HttpOnly` cookies, and owner-scoped queries (never written into shared browser `localStorage`).</p>
+        <p>• `PATCH /api/ai/config` scopes model and quota preferences per authenticated user; public client review links use server-issued expiring tokens that can be rotated anytime by the owner.</p>
+        <p>• Uploaded PDF and DOCX files undergo magic-byte verification, archive size checks, and worker-thread timeout sandboxing.</p>
       </section>
 
       <ConfirmDialog
         open={confirmReset}
         title="Reset Demo Projects"
-        message="Restore the four curated sample projects (Transit ProofChain, E-Commerce, Medical, Education) and reset demo modifications?"
+        message="Restore the curated judge demo projects (Neighborhood Delivery, ChaiConnect, Transit ProofChain, E-Commerce, Medical, Education) and reset demo modifications?"
         confirmLabel="Reset Demos"
         onCancel={() => setConfirmReset(false)}
         onConfirm={() => {

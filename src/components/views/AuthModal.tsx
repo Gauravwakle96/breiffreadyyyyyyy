@@ -6,7 +6,7 @@ interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentUser: AuthUser | null;
-  onAuthenticated: (user: AuthUser, token: string) => void;
+  onAuthenticated: (user: AuthUser) => void;
   onSignOut: () => void;
   onImportLocalToAccount?: () => void;
 }
@@ -37,7 +37,7 @@ export function AuthModal({
         mode === 'register'
           ? await apiRegister({ email: email.trim(), displayName: displayName.trim(), password })
           : await apiLogin({ email: email.trim(), password });
-      onAuthenticated(res.user, res.token);
+      onAuthenticated(res.user);
       setPassword('');
       onClose();
     } catch (err) {

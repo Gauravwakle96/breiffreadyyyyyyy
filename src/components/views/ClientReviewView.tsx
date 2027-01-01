@@ -1,6 +1,23 @@
-import React, { useState } from 'react';
-import { Check, CheckCircle2, CircleHelp, Copy, Globe2, MessageSquare, RefreshCw, XCircle } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import {
+  Check,
+  CheckCircle2,
+  CircleHelp,
+  Copy,
+  Download,
+  FileSpreadsheet,
+  Globe2,
+  MessageSquare,
+  RefreshCw,
+  Upload,
+  XCircle,
+} from 'lucide-react';
 import type { Project, Requirement } from '../../types/buildsignal';
+import {
+  apiExportWorkbook,
+  apiImportWorkbook,
+  type ExcelImportedUpdate,
+} from '../../services/api';
 import { StatusText } from '../shared/UiPrimitives';
 
 export function ClientReviewView({
@@ -11,6 +28,7 @@ export function ClientReviewView({
   onClientDecision,
   onSelectScenario,
   onAddComment,
+  onImportExcelUpdates,
   onNotify,
 }: {
   project: Project;
@@ -20,14 +38,54 @@ export function ClientReviewView({
   onClientDecision: (reqId: string, approval: NonNullable<Requirement['clientApproval']>) => void;
   onSelectScenario: (scenarioId: string, optionId: string) => void;
   onAddComment: (msg: string, relatedRequirementId?: string, authorName?: string) => void;
+  onImportExcelUpdates?: (updates: ExcelImportedUpdate[]) => void;
   onNotify: (text: string, tone?: 'info' | 'success' | 'error') => void;
 }) {
   const [commentText, setCommentText] = useState('');
   const [commentReqId, setCommentReqId] = useState<string>('');
   const [authorName, setAuthorName] = useState(project.clientName || 'Client Reviewer');
   const [copiedLink, setCopiedLink] = useState(false);
+  const [busyExcel, setBusyExcel] = useState<'export' | 'import' | null>(null);
+  const excelInputRef = useRef<HTMLInputElement | null>(null);
 
   const shareUrl = `${window.location.origin}/?review=${project.reviewToken}`;
+
+  async function handleDownloadExcel() {
+    setBusyExcel('export');
+    try {
+      const blob = await apiExportWorkbook(project);
+      const url = URL.createObjectURL(blob);
+      const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'project';
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${slug}-signoff.xlsx`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      onNotify('Downloaded 5-sheet protected Excel workbook (.xlsx).', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Excel export failed.', 'error');
+    } finally {
+      setBusyExcel(null);
+    }
+  }
+
+  async function handleExcelFilePicked(file: File | null) {
+    if (!file) return;
+    setBusyExcel('import');
+    try {
+      const res = await apiImportWorkbook(file, project);
+      if (res.updates.length > 0 && onImportExcelUpdates) {
+        onImportExcelUpdates(res.updates);
+      } else {
+        onNotify(res.warnings[0] || 'No changed client answers found in workbook.', 'info');
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Excel import rejected.', 'error');
+    } finally {
+      setBusyExcel(null);
+      if (excelInputRef.current) excelInputRef.current.value = '';
+    }
+  }
 
   function handleCopyLink() {
     navigator.clipboard?.writeText(shareUrl).then(() => {
@@ -107,6 +165,52 @@ export function ClientReviewView({
         <p className="font-mono text-xs font-bold text-[#0F0E0D] bg-[#F2F0EB] border border-[#D4CEC4] px-3 py-1.5 rounded-lg tabular-nums">
           {approvedCount}/{project.requirements.length} approved
         </p>
+      </div>
+
+      {/* Excel Round-Trip Collaboration Workflow */}
+      <div className="rounded-2xl border border-[#E6E2DA] bg-[#FFFFFF] p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex items-start gap-2.5">
+          <FileSpreadsheet className="w-4 h-4 text-[#0F0E0D] mt-0.5 shrink-0" />
+          <div>
+            <p className="text-xs font-bold text-[#0F0E0D]">
+              Offline Client Excel Sign-Off Round-Trip (5-Sheet .xlsx)
+            </p>
+            <p className="text-xs text-[#4F4B45] mt-0.5">
+              Download the protected workbook (only yellow Client Decision &amp; Reply cells unlocked), let the client fill answers, and re-import. Sheet protection prevents accidental edits and is not encryption.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={busyExcel !== null}
+            onClick={handleDownloadExcel}
+            className="btn-spring inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-[#F7F6F3] border border-[#D4CEC4] text-[#0F0E0D] rounded-xl hover:bg-[#F2F0EB] disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" />
+            {busyExcel === 'export' ? 'Building .xlsx...' : 'Download Protected Excel'}
+          </button>
+          {onImportExcelUpdates && !isPublicReviewSession && (
+            <>
+              <input
+                ref={excelInputRef}
+                type="file"
+                accept=".xlsx"
+                className="hidden"
+                onChange={(e) => handleExcelFilePicked(e.target.files?.[0] || null)}
+              />
+              <button
+                type="button"
+                disabled={busyExcel !== null}
+                onClick={() => excelInputRef.current?.click()}
+                className="btn-spring inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold bg-[#0F0E0D] text-white rounded-xl hover:bg-[#232220] disabled:opacity-50"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                {busyExcel === 'import' ? 'Validating .xlsx...' : 'Import Client Replies'}
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Requirement Approval Cards */}

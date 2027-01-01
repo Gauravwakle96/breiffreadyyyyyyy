@@ -2,8 +2,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import ExcelJS from 'exceljs';
 import { BuildSignalStore } from '../../server/authStore';
 import { parseUploadedDocumentBuffer } from '../../server/contextEngine';
+import {
+  buildSignoffWorkbookBuffer,
+  parseSignoffWorkbookBuffer,
+} from '../../server/excelWorkbook';
 import { ProjectEnvelopeSchema } from '../../server/projectSchema';
 import { createSampleProjects } from '../data/samples';
 
@@ -178,5 +183,63 @@ describe('BuildSignal Security & Persistence Hardening', () => {
       buffer: Buffer.from('# Customer Brief\nUsers must authenticate before exporting reports.'),
     });
     expect('document' in validMd && validMd.document.kind === 'md').toBe(true);
+  });
+
+  it('builds 5-sheet protected .xlsx workbooks, imports valid client replies, and blocks tampering/formula injection', async () => {
+    const project = createSampleProjects()[0];
+    const xlsxBuf = await buildSignoffWorkbookBuffer(project);
+    expect(xlsxBuf.length).toBeGreaterThan(2000);
+    // Verify PKZIP header
+    expect(xlsxBuf[0]).toBe(0x50);
+    expect(xlsxBuf[1]).toBe(0x4b);
+
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(xlsxBuf as unknown as ArrayBuffer);
+    expect(wb.worksheets.map((w) => w.name)).toEqual([
+      'Client Clarifications',
+      'Overview & Integrity',
+      'Confirmed & Scoped',
+      'Tasks & Acceptance',
+      'Quote & Proof Audit',
+    ]);
+
+    // Simulate customer filling row 3 (first requirement) in Excel
+    const s1 = wb.getWorksheet('Client Clarifications')!;
+    const targetReqId = String(s1.getRow(3).getCell(1).value);
+    s1.getRow(3).getCell(5).value = 'Approve';
+    s1.getRow(3).getCell(6).value = 'Confirmed 500 concurrent users and Razorpay gateway.';
+    const editedBuf = Buffer.from(await wb.xlsx.writeBuffer());
+
+    const imported = await parseSignoffWorkbookBuffer(editedBuf, project);
+    expect('ok' in imported && imported.ok).toBe(true);
+    if ('ok' in imported) {
+      expect(imported.updates.some((u) => u.requirementId === targetReqId && u.approval === 'Approved')).toBe(true);
+      expect(imported.updates.some((u) => u.comment?.includes('Razorpay gateway'))).toBe(true);
+    }
+
+    // Tamper 1: Fake requirement ID rejected cleanly
+    const wbBadId = new ExcelJS.Workbook();
+    await wbBadId.xlsx.load(xlsxBuf as unknown as ArrayBuffer);
+    wbBadId.getWorksheet('Client Clarifications')!.getRow(3).getCell(1).value = 'REQ-HIJACK';
+    const badIdRes = await parseSignoffWorkbookBuffer(Buffer.from(await wbBadId.xlsx.writeBuffer()), project);
+    expect('error' in badIdRes && badIdRes.code === 'UNKNOWN_REQUIREMENT_ID').toBe(true);
+
+    // Tamper 2: Invalid decision enum rejected cleanly
+    const wbBadEnum = new ExcelJS.Workbook();
+    await wbBadEnum.xlsx.load(xlsxBuf as unknown as ArrayBuffer);
+    wbBadEnum.getWorksheet('Client Clarifications')!.getRow(3).getCell(5).value = 'MaybeLater';
+    const badEnumRes = await parseSignoffWorkbookBuffer(Buffer.from(await wbBadEnum.xlsx.writeBuffer()), project);
+    expect('error' in badEnumRes && badEnumRes.code === 'INVALID_DECISION_ENUM').toBe(true);
+
+    // Tamper 3: Formula injection blocked cleanly
+    const wbFormula = new ExcelJS.Workbook();
+    await wbFormula.xlsx.load(xlsxBuf as unknown as ArrayBuffer);
+    wbFormula.getWorksheet('Client Clarifications')!.getRow(3).getCell(6).value = '=CMD("calc")';
+    const formulaRes = await parseSignoffWorkbookBuffer(Buffer.from(await wbFormula.xlsx.writeBuffer()), project);
+    expect('error' in formulaRes && formulaRes.code === 'FORMULA_INJECTION_BLOCKED').toBe(true);
+
+    // Tamper 4: Non-XLSX file rejected cleanly
+    const fakeRes = await parseSignoffWorkbookBuffer(Buffer.from('not an excel file'), project);
+    expect('error' in fakeRes && fakeRes.code === 'INVALID_MAGIC_BYTES').toBe(true);
   });
 });

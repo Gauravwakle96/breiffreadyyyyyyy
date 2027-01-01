@@ -1,6 +1,7 @@
 import type {
   AiUsageSnapshot,
   ArchitectureOption,
+  GitHubEvidenceCheck,
   Project,
   ProjectDocument,
   Requirement,
@@ -132,6 +133,119 @@ export async function apiUploadDocument(file: File): Promise<ProjectDocument> {
   } catch (err) {
     if (err instanceof ApiClientError) throw err;
     throw new ApiClientError(err instanceof Error ? err.message : 'Document upload failed.', 0, 'NETWORK_ERROR');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function apiOcrDocument(file: File): Promise<{
+  document: ProjectDocument;
+  extractedText: string;
+  confidenceNote: string;
+  warning: string;
+}> {
+  const form = new FormData();
+  form.append('file', file);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 65000);
+  try {
+    const res = await fetch('/api/documents/ocr', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { ...CSRF_HEADER },
+      body: form,
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new ApiClientError(
+        data?.error || `OCR failed with status ${res.status}`,
+        res.status,
+        data?.code || 'OCR_ERROR'
+      );
+    }
+    return data as {
+      document: ProjectDocument;
+      extractedText: string;
+      confidenceNote: string;
+      warning: string;
+    };
+  } catch (err) {
+    if (err instanceof ApiClientError) throw err;
+    throw new ApiClientError(err instanceof Error ? err.message : 'Screenshot OCR failed.', 0, 'NETWORK_ERROR');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function apiVerifyGitHubEvidence(input: {
+  url: string;
+  requirementTitle?: string;
+  requirementDescription?: string;
+}) {
+  return postJson<{ verification: GitHubEvidenceCheck }>('/api/evidence/verify-github', input, 15000);
+}
+
+export async function apiExportWorkbook(project: Project): Promise<Blob> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const res = await fetch('/api/export/xlsx', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', ...CSRF_HEADER },
+      body: JSON.stringify({ project }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new ApiClientError(
+        data?.error || `Excel export failed (${res.status})`,
+        res.status,
+        data?.code || 'EXPORT_ERROR'
+      );
+    }
+    return await res.blob();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface ExcelImportedUpdate {
+  requirementId: string;
+  approval: NonNullable<Requirement['clientApproval']>;
+  comment?: string;
+}
+
+export async function apiImportWorkbook(
+  file: File,
+  project: Project
+): Promise<{ updates: ExcelImportedUpdate[]; warnings: string[] }> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('project', JSON.stringify(project));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const res = await fetch('/api/import/xlsx', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { ...CSRF_HEADER },
+      body: form,
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new ApiClientError(
+        data?.error || `Excel import failed (${res.status})`,
+        res.status,
+        data?.code || 'IMPORT_ERROR'
+      );
+    }
+    return data as { updates: ExcelImportedUpdate[]; warnings: string[] };
+  } catch (err) {
+    if (err instanceof ApiClientError) throw err;
+    throw new ApiClientError(err instanceof Error ? err.message : 'Excel import failed.', 0, 'NETWORK_ERROR');
   } finally {
     clearTimeout(timer);
   }

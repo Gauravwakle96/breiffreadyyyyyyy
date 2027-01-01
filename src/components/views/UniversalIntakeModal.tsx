@@ -1,18 +1,24 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  Eye,
+  EyeOff,
   FileText,
+  Image as ImageIcon,
   Link as LinkIcon,
   Loader2,
+  MessageSquare,
   Plus,
+  ShieldCheck,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import type { Project, ProjectDocument } from '../../types/buildsignal';
-import { apiUploadDocument } from '../../services/api';
-import { isSafeHttpUrl } from '../../engine/deterministic';
+import { apiOcrDocument, apiUploadDocument } from '../../services/api';
+import { isSafeHttpUrl, parseWhatsAppThread } from '../../engine/deterministic';
+import { scrubPiiForAi } from '../../engine/piiShield';
 
 export interface UniversalProjectDraft {
   name: string;
@@ -58,22 +64,68 @@ export function UniversalIntakeModal({
   const [isDragging, setIsDragging] = useState(false);
   const [uploadingName, setUploadingName] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [ocrNote, setOcrNote] = useState<string | null>(null);
+  const [pendingScanFile, setPendingScanFile] = useState<File | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [showMaskedPreview, setShowMaskedPreview] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
+  const parsedThreads = useMemo(
+    () => (originalRequest.includes('\n') || /\[\d{1,2}:/.test(originalRequest) ? parseWhatsAppThread(originalRequest) : []),
+    [originalRequest]
+  );
+  const piiPreview = useMemo(() => scrubPiiForAi(originalRequest), [originalRequest]);
+
   if (!open) return null;
+
+  async function runOcrForFile(file: File) {
+    setUploadingName(file.name);
+    setUploadError(null);
+    try {
+      const ocr = await apiOcrDocument(file);
+      setDocuments((prev) => [...prev, ocr.document]);
+      setOriginalRequest((prev) =>
+        prev.trim()
+          ? `${prev.trim()}\n\n[OCR from ${ocr.document.name}]\n${ocr.extractedText}`
+          : ocr.extractedText
+      );
+      setOcrNote(`${ocr.document.name}: ${ocr.confidenceNote}`);
+      setPendingScanFile(null);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : `OCR failed for "${file.name}".`);
+    } finally {
+      setUploadingName(null);
+    }
+  }
 
   async function processFiles(files: FileList | null) {
     if (!files || files.length === 0) return;
     setUploadError(null);
+    setOcrNote(null);
+    setPendingScanFile(null);
     for (const file of Array.from(files)) {
+      const lower = file.name.toLowerCase();
+      const isImage = /\.(png|jpg|jpeg|webp)$/.test(lower);
+      if (isImage) {
+        await runOcrForFile(file);
+        continue;
+      }
+
       setUploadingName(file.name);
       try {
         const parsed = await apiUploadDocument(file);
         setDocuments((prev) => [...prev, parsed]);
+        if (parsed.needsVisionOcr) {
+          setPendingScanFile(file);
+          setOcrNote(`"${file.name}" yielded very little selectable text — you can run Vision OCR on it below.`);
+        }
       } catch (err) {
-        setUploadError(err instanceof Error ? err.message : `Failed to parse "${file.name}".`);
+        const message = err instanceof Error ? err.message : `Failed to parse "${file.name}".`;
+        setUploadError(message);
+        if (lower.endsWith('.pdf') && /no readable text|ocr/i.test(message)) {
+          setPendingScanFile(file);
+        }
       } finally {
         setUploadingName(null);
       }
@@ -242,23 +294,82 @@ export function UniversalIntakeModal({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#0F0E0D] mb-1">
-                  Client Request / Specification Text *
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-semibold text-[#0F0E0D]">
+                    Client Request / WhatsApp Thread (English or Hinglish) *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!name.trim()) setName('Chai & Tiffin WhatsApp Brief');
+                      setOriginalRequest(
+                        '[10:12 AM] Client: Bhai ek simple sa chai delivery app jaldi banwana hai, thoda fast aur sasta chahiye.\n[10:14 AM] Client: Budget ₹50,000 hai, 2 hafte me launch chahiye par full app 2 mahine me complete karna.\n[10:16 AM] Client: Payment UPI chaiwala@okaxis pe aur call 9876543210 pe rakhna, admin analytics baad me dekhte hain.'
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#9A3F0B] hover:underline"
+                  >
+                    <MessageSquare className="w-3 h-3" />
+                    Load WhatsApp Hinglish thread
+                  </button>
+                </div>
                 <textarea
                   rows={5}
                   value={originalRequest}
                   onChange={(e) => setOriginalRequest(e.target.value)}
-                  placeholder="Paste any raw email, WhatsApp chat, RFP excerpt, or project idea from ANY industry. BuildSignal keeps the exact wording for quote verification..."
+                  placeholder="Paste any raw email, WhatsApp chat thread (English or Hinglish), RFP excerpt, or project idea. BuildSignal keeps the exact wording for quote verification..."
                   className="w-full px-3 py-2.5 text-sm bg-[#F7F6F3] border border-[#E6E2DA] rounded-lg text-[#0F0E0D] placeholder:text-[#767169]/70 focus:border-[#0F0E0D] focus:outline-none leading-relaxed"
                 />
+                {originalRequest.trim().length > 0 && (
+                  <div className="mt-2 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#4F4B45]">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="inline-flex items-center gap-1">
+                          <ShieldCheck className="w-3.5 h-3.5 text-[#166534]" />
+                          PII Shield: {piiPreview.redactions.length} item(s) masked before AI
+                        </span>
+                        {parsedThreads.length > 1 && (
+                          <span className="font-mono text-[#0F0E0D]">
+                            {parsedThreads.length} WhatsApp messages detected
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowMaskedPreview((v) => !v)}
+                        className="inline-flex items-center gap-1 font-semibold text-[#0F0E0D] hover:underline"
+                      >
+                        {showMaskedPreview ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                        {showMaskedPreview ? 'Hide masked payload' : 'Preview Masked AI Payload'}
+                      </button>
+                    </div>
+                    {showMaskedPreview && (
+                      <div className="rounded-lg border border-[#E6E2DA] bg-[#F7F6F3] p-2.5 text-xs text-[#0F0E0D]">
+                        <p className="font-mono text-[10px] text-[#767169] mb-1">
+                          Original-to-token map stays strictly in local browser memory and never reaches Gemini:
+                        </p>
+                        <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed">
+                          {piiPreview.maskedText}
+                        </pre>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
-              {/* Real Multi-File Upload Dropzone */}
+              {/* Real Multi-File Upload Dropzone (Docs + Screenshot OCR) */}
               <div>
-                <label className="block text-xs font-semibold text-[#0F0E0D] mb-1.5">
-                  Upload Existing Documentation (TXT, MD, CSV, PDF, DOCX · max 5 MB each)
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <label className="block text-xs font-semibold text-[#0F0E0D]">
+                    Upload Docs or Screenshots (TXT, MD, CSV, PDF, DOCX, PNG, JPG, WEBP · max 5 MB)
+                  </label>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#9A3F0B]">
+                    <ImageIcon className="w-3 h-3" />
+                    OCR enabled
+                  </span>
+                </div>
+                <div className="mb-2 rounded-lg border border-[#F0CAA1] bg-[#FDF2E4] px-3 py-2 text-[11px] text-[#9A3F0B]">
+                  Screenshot Privacy Notice: Text PII Shield runs automatically on text/copied OCR transcripts, NOT inside raw image pixels. Blur sensitive phone numbers, emails, or UPI IDs before uploading screenshots.
+                </div>
                 <div
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -281,14 +392,14 @@ export function UniversalIntakeModal({
                     ref={fileRef}
                     type="file"
                     multiple
-                    accept=".txt,.md,.csv,.pdf,.docx"
+                    accept=".txt,.md,.csv,.pdf,.docx,.png,.jpg,.jpeg,.webp"
                     className="hidden"
                     onChange={(e) => processFiles(e.target.files)}
                   />
                   {uploadingName ? (
                     <div className="flex flex-col items-center gap-2 text-[#0F0E0D]">
                       <Loader2 className="w-6 h-6 animate-spin" />
-                      <p className="text-xs font-semibold">Parsing {uploadingName} on server...</p>
+                      <p className="text-xs font-semibold">Processing {uploadingName} on server...</p>
                     </div>
                   ) : (
                     <div className="flex flex-col items-center gap-1.5">
@@ -296,19 +407,45 @@ export function UniversalIntakeModal({
                         <Upload className="w-5 h-5 text-[#9A3F0B]" />
                       </div>
                       <p className="text-xs font-semibold text-[#0F0E0D]">
-                        Drop PDF, DOCX, CSV, MD, or TXT files here — or click to browse
+                        Drop PDF, DOCX, CSV, MD, TXT, or WhatsApp/spec screenshots — or click to browse
                       </p>
                       <p className="text-[11px] text-[#767169]">
-                        Real server-side extraction splits docs into traceable chunks for Gemini context retrieval.
+                        Real server-side parser + Gemini Vision OCR splits docs into traceable chunks for context retrieval.
                       </p>
                     </div>
                   )}
                 </div>
 
                 {uploadError && (
-                  <div className="mt-2 flex items-start gap-2 text-xs text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-3 py-2">
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>{uploadError}</span>
+                  <div className="mt-2 flex items-start justify-between gap-2 text-xs text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-3 py-2">
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{uploadError}</span>
+                    </div>
+                    {pendingScanFile && (
+                      <button
+                        type="button"
+                        onClick={() => runOcrForFile(pendingScanFile)}
+                        className="shrink-0 rounded-md bg-[#0F0E0D] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#232220]"
+                      >
+                        Run Vision OCR
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {ocrNote && !uploadError && (
+                  <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-[#166534] bg-[#F0FDF4] border border-[#BBF7D0] rounded-lg px-3 py-2">
+                    <span>{ocrNote}</span>
+                    {pendingScanFile && (
+                      <button
+                        type="button"
+                        onClick={() => runOcrForFile(pendingScanFile)}
+                        className="shrink-0 rounded-md bg-[#0F0E0D] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#232220]"
+                      >
+                        Run Vision OCR
+                      </button>
+                    )}
                   </div>
                 )}
 

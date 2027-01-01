@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   analyzeRequestDeterministic,
+  auditProofChainIntegrity,
   buildDefaultDependencies,
   calculateProofChainCoverage,
   calculateReadiness,
@@ -18,9 +19,11 @@ import {
   findVagueTerms,
   invalidateProofChainForRequirements,
   isSafeHttpUrl,
+  parseWhatsAppThread,
   runProjectValidationChecks,
   verifyQuoteInSource,
 } from '../engine/deterministic';
+import { restorePiiLocally, scrubPiiForAi } from '../engine/piiShield';
 import {
   answerCopilotDeterministic,
   chunkDocumentText,
@@ -36,7 +39,12 @@ import { createSampleProjects } from '../data/samples';
 import { runEvaluationSuite } from '../data/evaluation';
 import { AIAnalysisResponseSchema, AICriteriaResponseSchema } from '../types/buildsignal';
 import { BuildSignalStore, hashPassword, verifyPassword } from '../../server/authStore';
-import { MAX_UPLOAD_BYTES, parseUploadedDocumentBuffer } from '../../server/contextEngine';
+import {
+  MAX_UPLOAD_BYTES,
+  buildOcrDocumentRecord,
+  parseUploadedDocumentBuffer,
+  verifyImageMagicSignature,
+} from '../../server/contextEngine';
 
 const getEcom = () => createSampleProjects().find((p) => p.id === 'proj-ecommerce-demo')!;
 const getTransit = () => createSampleProjects().find((p) => p.id === 'proj-transit-demo')!;
@@ -185,10 +193,10 @@ describe('Readiness Formula, Dependency Impact & Exports', () => {
   });
 });
 
-describe('20-Scenario Regression Evaluation Suite', () => {
-  it('passes all 20 deterministic evaluation cases', () => {
+describe('26-Scenario Regression Evaluation Suite', () => {
+  it('passes all 26 deterministic evaluation cases', () => {
     const results = runEvaluationSuite();
-    expect(results.length).toBe(20);
+    expect(results.length).toBe(26);
     const failed = results.filter((r) => !r.passed);
     expect(failed, JSON.stringify(failed, null, 2)).toHaveLength(0);
   });
@@ -265,6 +273,103 @@ describe('ProofChain Intelligence & Flagship Transit Demo', () => {
     });
     expect(afterGate.outdatedItemsCount).toBe(2);
     expect(afterGate.score).toBeLessThan(beforeGate.score);
+
+    const postAudit = auditProofChainIntegrity({
+      ...transit,
+      tasks: inv.nextTasks,
+      implementationEvidence: inv.nextEvidence,
+      acceptanceCriteria: inv.nextCriteria,
+    });
+    expect(postAudit.questions).toHaveLength(7);
+    expect(postAudit.invalidatedItems.length).toBeGreaterThanOrEqual(2);
+    expect(postAudit.invalidatedItems.some((i) => i.itemId === 'EVD-T02' && i.itemType === 'Evidence')).toBe(true);
+    expect(postAudit.isReleaseReady).toBe(false);
+    expect(postAudit.rows.find((r) => r.requirementId === 'REQ-T03')?.rowStatus).toBe('Invalidated');
+  });
+
+  it('answers all 7 ProofChain integrity questions and grants Release Ready only when every chain is approved & verified', () => {
+    const transit = getTransit();
+    const baselineAudit = auditProofChainIntegrity(transit);
+    expect(baselineAudit.questions.map((q) => q.id)).toEqual([
+      'approved',
+      'evidence_linked',
+      'evidence_verified',
+      'tests_passing',
+      'incomplete',
+      'invalidated',
+      'release_ready',
+    ]);
+    expect(baselineAudit.incompleteRequirementReasons.length).toBeGreaterThan(0);
+    expect(baselineAudit.isReleaseReady).toBe(false);
+
+    const withPendingEv = auditProofChainIntegrity({
+      ...transit,
+      implementationEvidence: [
+        ...(transit.implementationEvidence || []),
+        {
+          id: 'EVD-UNVERIFIED-TEST',
+          requirementId: transit.requirements[0].id,
+          kind: 'Pull Request',
+          reference: 'https://github.com/org/repo/pull/42',
+          summary: 'Awaiting QA review',
+          status: 'Pending Review',
+          submittedAt: new Date().toISOString(),
+        },
+      ],
+    });
+    expect(withPendingEv.unverifiedEvidenceReasons.some((u) => u.evidenceId === 'EVD-UNVERIFIED-TEST')).toBe(true);
+
+    // Construct a fully approved, confirmed, tested, verified 1-requirement project
+    const cleanProject = {
+      ...transit,
+      requirements: [
+        {
+          ...transit.requirements[0],
+          id: 'REQ-CLEAN-1',
+          status: 'Confirmed' as const,
+          clientApproval: 'Approved' as const,
+          verificationState: 'verified_exact' as const,
+        },
+      ],
+      acceptanceCriteria: [
+        {
+          ...transit.acceptanceCriteria[0],
+          id: 'AC-CLEAN-1',
+          requirementId: 'REQ-CLEAN-1',
+          executionStatus: 'Passed' as const,
+        },
+      ],
+      tasks: [
+        {
+          id: 'TSK-CLEAN-1',
+          requirementId: 'REQ-CLEAN-1',
+          title: 'Build feature',
+          owner: 'Eng',
+          status: 'Done' as const,
+          dependsOnTaskIds: [],
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+      implementationEvidence: [
+        {
+          id: 'EVD-CLEAN-1',
+          requirementId: 'REQ-CLEAN-1',
+          taskId: 'TSK-CLEAN-1',
+          kind: 'Commit' as const,
+          reference: 'https://github.com/org/repo/commit/abcdef1',
+          summary: 'Verified implementation',
+          status: 'Verified' as const,
+          submittedAt: new Date().toISOString(),
+        },
+      ],
+      risks: [],
+      changeProposals: [],
+    };
+    const cleanAudit = auditProofChainIntegrity(cleanProject);
+    expect(cleanAudit.isReleaseReady).toBe(true);
+    expect(cleanAudit.releaseVerdictLabel).toBe('Release Ready');
+    expect(cleanAudit.incompleteRequirementReasons).toHaveLength(0);
+    expect(cleanAudit.invalidatedItems).toHaveLength(0);
   });
 
   it('allows only safe http/https URLs for clickable evidence links', () => {
@@ -604,5 +709,80 @@ describe('Server Document Parser Validation', () => {
       buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x00, 0x01, 0x02]),
     });
     expect('code' in binaryAsTxt && binaryAsTxt.code === 'BINARY_CONTENT').toBe(true);
+  });
+});
+
+describe('PII Shield & Hinglish WhatsApp Threads', () => {
+  it('masks Indian & global PII without altering budgets, user metrics, or isolated maps', () => {
+    const userAInput = 'Client Name: Priya Sharma. Call +91 9876543210, UPI priya@okaxis, GSTIN 27ABCDE1234F1Z5, PIN: 411001, Budget ₹50,000 for 50,000 users.';
+    const userBInput = 'Client Name: Rahul Verma. Call +91 9123456789, UPI rahul@ybl.';
+
+    const scrubA = scrubPiiForAi(userAInput);
+    const scrubB = scrubPiiForAi(userBInput);
+
+    expect(scrubA.maskedText).toContain('[PHONE_1]');
+    expect(scrubA.maskedText).toContain('[UPI_1]');
+    expect(scrubA.maskedText).toContain('[GSTIN_1]');
+    expect(scrubA.maskedText).toContain('[PIN_1]');
+    expect(scrubA.maskedText).toContain('₹50,000');
+    expect(scrubA.maskedText).toContain('50,000 users');
+    expect(scrubA.maskedText).not.toContain('9876543210');
+    expect(scrubA.maskedText).not.toContain('priya@okaxis');
+
+    // Cross-user isolation: restoring using User B's map cannot leak User A's values
+    const restoredWrong = restorePiiLocally('[PHONE_1] [UPI_1]', scrubB.map);
+    expect(restoredWrong).not.toContain('9876543210');
+    expect(restoredWrong).not.toContain('priya@okaxis');
+
+    // Same-session local restoration matches verbatim
+    expect(restorePiiLocally(scrubA.maskedText, scrubA.map)).toBe(userAInput);
+  });
+
+  it('parses multi-message WhatsApp Hinglish threads and preserves verbatim quote verification', () => {
+    const threadText = [
+      '[10:12 AM] Client: Bhai ek simple sa chai app jaldi banwana hai, sasta rakhna.',
+      '[10:14 AM] Client: 2 hafte me launch chahiye par full app 2 mahine me complete karna.',
+      '[10:16 AM] Client: iOS app abhi mat rakhna, analytics baad me dekhte hain.',
+    ].join('\n');
+    const msgs = parseWhatsAppThread(threadText);
+    expect(msgs).toHaveLength(3);
+    expect(msgs[0].sender).toBe('Client');
+
+    const analyzed = analyzeRequestDeterministic(threadText);
+    expect(analyzed.requirements.some((r) => r.category === 'exclusion')).toBe(true);
+    expect(analyzed.risks.some((r) => r.title.includes('Timeline'))).toBe(true);
+    for (const r of analyzed.requirements) {
+      if (r.evidenceQuote) {
+        expect(verifyQuoteInSource(threadText, r.evidenceQuote).state).not.toBe('unverified');
+      }
+    }
+  });
+
+  it('verifies PNG/JPG/WEBP magic bytes, rejects spoofed headers, and builds chunked OCR documents', () => {
+    const validPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+    const validJpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const validWebp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP')]);
+    const spoofedPng = Buffer.from('<html>alert(1)</html>', 'utf8');
+
+    const pngCheck = verifyImageMagicSignature('chat.png', validPng);
+    const jpgCheck = verifyImageMagicSignature('board.jpg', validJpg);
+    const webpCheck = verifyImageMagicSignature('wireframe.webp', validWebp);
+    expect('ok' in pngCheck && pngCheck.ok).toBe(true);
+    expect('ok' in jpgCheck && jpgCheck.ok).toBe(true);
+    expect('ok' in webpCheck && webpCheck.ok).toBe(true);
+
+    const rejected = verifyImageMagicSignature('evil.png', spoofedPng);
+    expect('code' in rejected && rejected.code === 'INVALID_MAGIC_BYTES').toBe(true);
+
+    const doc = buildOcrDocumentRecord({
+      originalname: 'whatsapp-chat.png',
+      mimeType: 'image/png',
+      sizeBytes: validPng.length,
+      kind: 'image',
+      extractedText: 'Client requests role-based approval and GST invoice export in 14 days.',
+    });
+    expect(doc.kind).toBe('image');
+    expect(doc.chunks.length).toBe(1);
+    expect(doc.textContent).toContain('GST invoice export');
   });
 });

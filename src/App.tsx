@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   Bot,
+  BookOpen,
   CheckSquare,
   Compass,
   Download,
@@ -11,6 +12,7 @@ import {
   LayoutDashboard,
   Link2,
   Loader2,
+  Lock,
   Menu,
   MessageSquare,
   Plus,
@@ -49,8 +51,10 @@ import {
   generateCriteriaDeterministic,
   generateScenariosDeterministic,
   invalidateProofChainForRequirements,
+  parseWhatsAppThread,
   verifyQuoteInSource,
 } from './engine/deterministic';
+import { restorePiiLocally, scrubPiiForAi } from './engine/piiShield';
 import {
   answerCopilotDeterministic,
   retrieveRelevantContext,
@@ -83,8 +87,10 @@ import {
   apiRegenerateBlueprintSection,
   apiRotateReviewToken,
   apiSaveProject,
+  apiVerifyGitHubEvidence,
   fetchServerHealth,
   type AuthUser,
+  type ExcelImportedUpdate,
   type ServerHealth,
 } from './services/api';
 import {
@@ -103,6 +109,7 @@ import { ClientReviewView } from './components/views/ClientReviewView';
 import { BlueprintView, type RegenerableBlueprintSection } from './components/views/BlueprintView';
 import { ExportsView, SettingsView } from './components/views/ExportsSettingsView';
 import { UniversalIntakeModal, type UniversalProjectDraft } from './components/views/UniversalIntakeModal';
+import { PrivacyView } from './components/views/PrivacyView';
 
 const DashboardView = lazy(() =>
   import('./components/views/DashboardView').then((m) => ({ default: m.DashboardView }))
@@ -160,10 +167,13 @@ const NAV_GROUPS: Array<{
     items: [
       { id: 'validation', label: 'Validation & Eval', icon: ShieldCheck },
       { id: 'exports', label: 'Exports', icon: Download },
+      { id: 'privacy', label: 'Privacy & Trust', icon: Lock },
       { id: 'settings', label: 'Settings', icon: Settings },
     ],
   },
 ];
+
+const BRIEF_MODE_VIEWS = new Set<AppView>(['overview', 'workspace', 'client-review', 'blueprint', 'exports']);
 
 function snapshotOf(p: Project): ProjectSnapshot {
   return {
@@ -214,6 +224,8 @@ export default function App() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [publicReviewToken, setPublicReviewToken] = useState<string | null>(null);
   const [busySection, setBusySection] = useState<string | null>(null);
+  const [workspaceMode, setWorkspaceMode] = useState<'brief' | 'proofchain'>('proofchain');
+  const [verifyingEvidenceId, setVerifyingEvidenceId] = useState<string | null>(null);
 
   const notify = (text: string, tone: ToastMessage['tone'] = 'info') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -441,6 +453,10 @@ export default function App() {
         mode: 'customer',
       },
       documents: draft.documents,
+      clientThreads: (() => {
+        const parsed = parseWhatsAppThread(draft.originalRequest);
+        return parsed.length >= 2 ? parsed : undefined;
+      })(),
       copilotHistory: [],
       blueprintApprovedSections: [],
       blueprint: {
@@ -569,7 +585,10 @@ export default function App() {
       }
 
       const { contextText } = retrieveRelevantContext(activeProject, activeProject.originalRequest);
-      const apiRes = await apiAnalyzeRequest(activeProject.name, activeProject.originalRequest, contextText);
+      const reqScrub = scrubPiiForAi(activeProject.originalRequest);
+      const ctxScrub = scrubPiiForAi(contextText, reqScrub.map);
+      const rawApiRes = await apiAnalyzeRequest(activeProject.name, reqScrub.maskedText, ctxScrub.maskedText);
+      const apiRes = restorePiiLocally(rawApiRes, ctxScrub.map);
       // Enforce deterministic quote verification on every AI-returned requirement!
       const verifiedReqs: Requirement[] = apiRes.requirements.map((item, idx) => {
         const v = verifyQuoteInSource(activeProject.originalRequest, item.evidenceQuote);
@@ -802,7 +821,15 @@ export default function App() {
     setBusyTask('scenario');
     try {
       if (mode === 'gemini' && settings.aiConsentGranted && !settings.preferDemoMode) {
-        const res = await apiGenerateScenarios(activeProject.originalRequest, req);
+        const reqScrub = scrubPiiForAi(activeProject.originalRequest);
+        const maskedReq = restorePiiLocally(req, reqScrub.map);
+        const maskedReqObj = {
+          ...maskedReq,
+          title: scrubPiiForAi(req.title, reqScrub.map).maskedText,
+          description: scrubPiiForAi(req.description, reqScrub.map).maskedText,
+        };
+        const rawRes = await apiGenerateScenarios(reqScrub.maskedText, maskedReqObj);
+        const res = restorePiiLocally(rawRes, reqScrub.map);
         const newGroup: ScenarioGroup = {
           id: `SCN-${String(activeProject.scenarioGroups.length + 1).padStart(3, '0')}`,
           requirementId: req.id,
@@ -893,7 +920,13 @@ export default function App() {
     if (!req) return;
     setBusyTask('criteria');
     try {
-      const res = await apiGenerateCriteria(activeProject.originalRequest, req);
+      const reqScrub = scrubPiiForAi(activeProject.originalRequest);
+      const rawRes = await apiGenerateCriteria(reqScrub.maskedText, {
+        ...req,
+        title: scrubPiiForAi(req.title, reqScrub.map).maskedText,
+        description: scrubPiiForAi(req.description, reqScrub.map).maskedText,
+      });
+      const res = restorePiiLocally(rawRes, reqScrub.map);
       updateProject(activeProject.id, (p) => {
         let count = p.acceptanceCriteria.length;
         const added: AcceptanceCriterion[] = res.criteria.map((c) => {
@@ -955,14 +988,17 @@ export default function App() {
       let unresolvedDecisions: string[] = [];
 
       if (input.useGemini && settings.aiConsentGranted && !settings.preferDemoMode) {
-        const res = await apiAnalyzeImpact({
-          beforeText: target.description,
-          afterText: input.afterText,
-          targetTitle: target.title,
+        const s1 = scrubPiiForAi(target.description);
+        const s2 = scrubPiiForAi(input.afterText, s1.map);
+        const rawRes = await apiAnalyzeImpact({
+          beforeText: s1.maskedText,
+          afterText: s2.maskedText,
+          targetTitle: scrubPiiForAi(target.title, s2.map).maskedText,
           relatedTitles: activeProject.requirements
             .filter((r) => graphImpact.impactedRequirementIds.includes(r.id))
-            .map((r) => `${r.id}: ${r.title}`),
+            .map((r) => `${r.id}: ${scrubPiiForAi(r.title, s2.map).maskedText}`),
         });
+        const res = restorePiiLocally(rawRes, s2.map);
         changeType = res.changeType;
         impactSummary = res.impactSummary;
         unresolvedDecisions = res.unresolvedDecisions;
@@ -1149,6 +1185,35 @@ export default function App() {
     }));
   };
 
+  const handleVerifyGitHubEvidence = async (evidenceId: string) => {
+    if (!activeProject) return;
+    const ev = (activeProject.implementationEvidence || []).find((e) => e.id === evidenceId);
+    if (!ev) return;
+    const linkedReq = activeProject.requirements.find((r) => r.id === ev.requirementId);
+    setVerifyingEvidenceId(evidenceId);
+    try {
+      const { verification } = await apiVerifyGitHubEvidence({
+        url: ev.reference.trim(),
+        requirementTitle: linkedReq?.title,
+        requirementDescription: linkedReq?.description,
+      });
+      updateProject(activeProject.id, (p) => ({
+        ...p,
+        implementationEvidence: (p.implementationEvidence || []).map((item) =>
+          item.id === evidenceId ? { ...item, githubVerification: verification } : item
+        ),
+      }));
+      notify(
+        `GitHub verified (${verification.repo} · ${verification.relevanceStatus} ${verification.relevanceScore}%).`,
+        verification.relevanceStatus === 'Aligned' ? 'success' : 'info'
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'GitHub verification failed.', 'error');
+    } finally {
+      setVerifyingEvidenceId(null);
+    }
+  };
+
   const handleDeleteEvidence = (evidenceId: string) => {
     updateProject(activeProject.id, (p) => {
       const nextEvidence = (p.implementationEvidence || []).filter((e) => e.id !== evidenceId);
@@ -1193,12 +1258,77 @@ export default function App() {
     notify(`Restored snapshot from v${versionNumber}.`, 'success');
   };
 
+  const handleImportExcelUpdates = (updates: ExcelImportedUpdate[]) => {
+    if (!activeProject || updates.length === 0) return;
+    const updateById = new Map(updates.map((u) => [u.requirementId, u]));
+    const now = new Date().toISOString();
+    updateProject(activeProject.id, (p) => {
+      const { nextNum, entry } = makeVersion(
+        p,
+        'Client Excel Sign-Off Imported',
+        `Imported ${updates.length} client review update(s) via .xlsx round-trip.`
+      );
+      const nextReqs = p.requirements.map((r) => {
+        const up = updateById.get(r.id);
+        if (!up) return r;
+        const confirmedFromApproval =
+          up.approval === 'Approved' && r.status === 'Needs Clarification' ? 'Confirmed' : r.status;
+        return {
+          ...r,
+          clientApproval: up.approval,
+          status: confirmedFromApproval,
+          notes: up.comment ? `${r.notes ? `${r.notes}\n` : ''}[Excel Reply] ${up.comment}` : r.notes,
+        };
+      });
+      const newComments = updates
+        .filter((u) => Boolean(u.comment))
+        .map((u, idx) => ({
+          id: `CMT-XLSX-${Date.now()}-${idx}`,
+          relatedRequirementId: u.requirementId,
+          authorName: p.clientName || 'Client (Excel)',
+          role: 'Simulated Client' as const,
+          message: u.comment!,
+          createdAt: now,
+        }));
+      const newDecisions = updates.map((u, idx) => ({
+        id: `DEC-XLSX-${Date.now()}-${idx}`,
+        relatedEntityId: u.requirementId,
+        entityType: 'client_review' as const,
+        decision: `Excel Import: ${u.approval}`,
+        explanation: u.comment ? `Client reply: ${u.comment}` : 'Updated via validated Excel round-trip import.',
+        actor: 'Simulated Client' as const,
+        createdAt: now,
+      }));
+      return {
+        ...p,
+        currentVersion: nextNum,
+        requirements: nextReqs,
+        comments: [...newComments, ...p.comments],
+        decisions: [...newDecisions, ...p.decisions],
+        versions: appendVersion(p.versions, entry),
+      };
+    });
+    notify(`Imported ${updates.length} validated client update(s) from Excel and saved a new baseline version.`, 'success');
+  };
+
   /* ── Blueprint Regeneration ── */
   const handleRegenerateBlueprint = async (mode: 'gemini' | 'deterministic') => {
     setBusyTask('blueprint');
     try {
       if (mode === 'gemini' && settings.aiConsentGranted && !settings.preferDemoMode) {
-        const res = await apiGenerateBlueprint(activeProject);
+        const s = scrubPiiForAi(activeProject.originalRequest);
+        const maskedProject: Project = {
+          ...activeProject,
+          originalRequest: s.maskedText,
+          description: scrubPiiForAi(activeProject.description, s.map).maskedText,
+          requirements: activeProject.requirements.map((r) => ({
+            ...r,
+            description: scrubPiiForAi(r.description, s.map).maskedText,
+            evidenceQuote: scrubPiiForAi(r.evidenceQuote, s.map).maskedText,
+          })),
+        };
+        const rawRes = await apiGenerateBlueprint(maskedProject);
+        const res = restorePiiLocally(rawRes, s.map);
         const bp: ProjectBlueprint = {
           overview: res.overview,
           businessObjective: res.businessObjective,
@@ -1240,13 +1370,16 @@ export default function App() {
     setBusyTask('domain');
     try {
       const { contextText } = retrieveRelevantContext(activeProject, userCorrectedDomain || activeProject.originalRequest);
-      const res = await apiInferDomain({
+      const s1 = scrubPiiForAi(activeProject.originalRequest);
+      const s2 = scrubPiiForAi(contextText, s1.map);
+      const rawRes = await apiInferDomain({
         projectName: activeProject.name,
-        description: activeProject.description,
-        originalRequest: activeProject.originalRequest,
-        projectContext: contextText,
+        description: scrubPiiForAi(activeProject.description, s2.map).maskedText,
+        originalRequest: s1.maskedText,
+        projectContext: s2.maskedText,
         userCorrectedDomain,
       });
+      const res = restorePiiLocally(rawRes, s2.map);
       updateProject(activeProject.id, (p) => ({
         ...p,
         category: res.domain,
@@ -1285,11 +1418,13 @@ export default function App() {
     setBusyTask('architecture');
     try {
       const { contextText } = retrieveRelevantContext(activeProject, activeProject.name);
-      const res = await apiGenerateArchitecture({
+      const s = scrubPiiForAi(contextText);
+      const rawRes = await apiGenerateArchitecture({
         projectName: activeProject.name,
-        projectContext: contextText,
+        projectContext: s.maskedText,
         preferredTech: activeProject.preferredTech,
       });
+      const res = restorePiiLocally(rawRes, s.map);
       updateProject(activeProject.id, (p) => ({
         ...p,
         architecture: {
@@ -1350,11 +1485,14 @@ export default function App() {
       }
 
       const { contextText } = retrieveRelevantContext(activeProject, question, 7500);
-      const res = await apiAskAssistant({
+      const s1 = scrubPiiForAi(question);
+      const s2 = scrubPiiForAi(contextText, s1.map);
+      const rawRes = await apiAskAssistant({
         projectName: activeProject.name,
-        question,
-        projectContext: contextText,
+        question: s1.maskedText,
+        projectContext: s2.maskedText,
       });
+      const res = restorePiiLocally(rawRes, s2.map);
       const reply: CopilotMessage = {
         id: `COP-A-${Date.now()}`,
         role: 'assistant',
@@ -1397,11 +1535,13 @@ export default function App() {
     setBusySection(section);
     try {
       const { contextText } = retrieveRelevantContext(activeProject, section);
-      const res = await apiRegenerateBlueprintSection({
+      const s = scrubPiiForAi(contextText);
+      const rawRes = await apiRegenerateBlueprintSection({
         projectName: activeProject.name,
         section,
-        projectContext: contextText,
+        projectContext: s.maskedText,
       });
+      const res = restorePiiLocally(rawRes, s.map);
       updateProject(activeProject.id, (p) => {
         if (!p.blueprint) return p;
         const nextBp: ProjectBlueprint = { ...p.blueprint, generatedAt: new Date().toISOString() };
@@ -1425,19 +1565,61 @@ export default function App() {
   const currentNavLabel =
     NAV_GROUPS.flatMap((g) => g.items).find((i) => i.id === activeView)?.label || 'Home';
 
+  const visibleNavGroups = useMemo(() => {
+    if (workspaceMode === 'proofchain') return NAV_GROUPS;
+    return NAV_GROUPS.map((group) => ({
+      ...group,
+      items: group.items.filter((item) => BRIEF_MODE_VIEWS.has(item.id)),
+    })).filter((group) => group.items.length > 0);
+  }, [workspaceMode]);
+
   const SidebarContent = (
     <div className="flex flex-col h-full glass-sidebar">
-      <div className="h-14 px-5 flex items-center gap-2.5 border-b border-[#E6E2DA]/80 shrink-0">
+      <div className="h-14 px-5 flex items-center justify-between border-b border-[#E6E2DA]/80 shrink-0">
         <button
           type="button"
           onClick={() => navigate('overview')}
-          className="inline-flex items-center gap-2.5 font-display text-base font-extrabold tracking-tight text-[#0F0E0D] hover:text-[#DF691B] transition-colors whitespace-nowrap"
+          className="inline-flex items-center gap-3 font-display text-base font-extrabold tracking-tight text-[#0F0E0D] hover:opacity-90 transition-opacity whitespace-nowrap"
         >
-          <span className="jewel-badge w-7.5 h-7.5 rounded-xl text-white inline-flex items-center justify-center wiggle-hover">
-            <Sparkles className="w-4 h-4 relative z-10 text-[#F4A236]" />
+          <span className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#0F0E0D] via-[#262422] to-[#DF691B] text-white inline-flex items-center justify-center shadow-md ring-1 ring-black/10">
+            <Sparkles className="w-4 h-4 text-[#F4A236]" />
           </span>
-          BuildSignal
+          <div className="flex flex-col text-left">
+            <span className="text-sm font-extrabold tracking-tight text-[#0F0E0D] leading-none">BuildSignal</span>
+            <span className="text-[10px] font-mono font-medium text-[#767169] tracking-wider mt-0.5">ProofChain 2.0</span>
+          </div>
         </button>
+      </div>
+
+      {/* Mode Switcher */}
+      <div className="px-3 pt-3 pb-2 border-b border-[#E6E2DA]/75 bg-[#F8F7F3]/40">
+        <div
+          role="group"
+          aria-label="Workspace detail mode"
+          className="grid grid-cols-2 gap-1 rounded-xl border border-[#DCD6CC] bg-[#FFFFFF] p-0.5 text-[11px] font-semibold"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setWorkspaceMode('brief');
+              if (!BRIEF_MODE_VIEWS.has(activeView)) setActiveView('overview');
+            }}
+            className={`rounded-lg py-1.5 transition-colors ${
+              workspaceMode === 'brief' ? 'bg-[#0F0E0D] text-white' : 'text-[#4F4B45] hover:text-[#0F0E0D]'
+            }`}
+          >
+            Brief (5)
+          </button>
+          <button
+            type="button"
+            onClick={() => setWorkspaceMode('proofchain')}
+            className={`rounded-lg py-1.5 transition-colors ${
+              workspaceMode === 'proofchain' ? 'bg-[#0F0E0D] text-white' : 'text-[#4F4B45] hover:text-[#0F0E0D]'
+            }`}
+          >
+            ProofChain (All)
+          </button>
+        </div>
       </div>
 
       {/* Active Project Selector */}
@@ -1478,7 +1660,7 @@ export default function App() {
 
       {/* Navigation Groups */}
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5" aria-label="Main navigation">
-        {NAV_GROUPS.map((group) => (
+        {visibleNavGroups.map((group) => (
           <div key={group.title}>
             <p className="px-2.5 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#767169]">{group.title}</p>
             <div className="space-y-0.5">
@@ -1561,6 +1743,20 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                navigate('overview');
+                setTimeout(() => {
+                  const el = document.getElementById('examples-section');
+                  if (el) el.scrollIntoView({ behavior: 'smooth' });
+                }, 100);
+              }}
+              className="btn-spring inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 rounded-full whitespace-nowrap shadow-md hover:scale-105"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-white" />
+              <span className="hidden sm:inline">Live sandboxes</span>
+            </button>
             <button
               type="button"
               onClick={() => setShowAuthModal(true)}
@@ -1712,6 +1908,8 @@ export default function App() {
                 onDeleteTask={handleDeleteTask}
                 onAddEvidence={handleAddEvidence}
                 onUpdateEvidenceStatus={handleUpdateEvidenceStatus}
+                onVerifyGitHubEvidence={handleVerifyGitHubEvidence}
+                verifyingEvidenceId={verifyingEvidenceId}
                 onDeleteEvidence={handleDeleteEvidence}
                 onUpdateCriterionExecution={(cid, executionStatus) =>
                   handleUpdateCriterion(cid, { executionStatus })
@@ -1833,6 +2031,7 @@ export default function App() {
                   }));
                   notify('Posted review comment.', 'success');
                 }}
+                onImportExcelUpdates={handleImportExcelUpdates}
                 onNotify={notify}
               />
             )}
@@ -1863,7 +2062,21 @@ export default function App() {
 
             {activeView === 'validation' && <ValidationEvalView project={activeProject} />}
 
-            {activeView === 'exports' && <ExportsView project={activeProject} onNotify={notify} />}
+            {activeView === 'exports' && (
+              <ExportsView
+                project={activeProject}
+                onImportExcelUpdates={handleImportExcelUpdates}
+                onNotify={notify}
+              />
+            )}
+
+            {activeView === 'privacy' && (
+              <PrivacyView
+                geminiConfigured={health.geminiConfigured}
+                isSignedIn={Boolean(authUser)}
+                onNavigate={navigate}
+              />
+            )}
 
             {activeView === 'settings' && (
               <SettingsView

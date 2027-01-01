@@ -3,19 +3,24 @@ import type {
   Dependency,
   DevelopmentTask,
   ImplementationEvidence,
+  ImplementationEvidenceStatus,
   Project,
   ProjectBlueprint,
   ProofChainCoverage,
+  ProofChainIntegrityReport,
+  ProofChainQuestionAnswer,
   QuoteVerificationState,
   ReadinessBreakdown,
   ReleaseReadinessReport,
   Requirement,
+  RequirementIntegrityRow,
   RiskItem,
   RiskLikelihood,
   RiskSeverity,
   ScenarioDomain,
   ScenarioGroup,
   TestabilityReport,
+  ThreadMessage,
 } from '../types/buildsignal';
 
 /* ── 1. Deterministic Exact & Normalized Quotation Verification ── */
@@ -136,6 +141,15 @@ export const VAGUE_TERMS_DICTIONARY: Record<string, string> = {
   approximately: 'Approximate target lacks acceptable variance bounds.',
   soon: 'Unanchored timeline without specific calendar date.',
   easy: 'Subjective usability phrase without task-completion criteria.',
+  jaldi: 'Hinglish urgency — "jaldi" expresses rush without a calendar date or SLA.',
+  sasta: 'Hinglish subjective cost phrasing — confirm exact MVP budget ceiling.',
+  'simple sa': 'Hinglish subjective UX phrase lacking explicit workflow boundaries.',
+  'thoda fast': 'Hinglish subjective speed phrase missing numeric response-time target.',
+  'baad me': 'Deferred scope — "baad me" requires explicit Phase 2 boundary or exclusion.',
+  'baad mein': 'Deferred scope — "baad mein" requires explicit Phase 2 boundary or exclusion.',
+  'dekhte hain': 'Uncommitted decision leaving scope or provider selection unresolved.',
+  'sab kuch': 'Unbounded scope request ("everything") without itemized module list.',
+  'zyada users': 'Undefined Hinglish scale target — specify concurrent vs total users.',
 };
 
 export function findVagueTerms(text: string): string[] {
@@ -193,14 +207,14 @@ export function detectNumericConflicts(sourceText: string): DetectedConflict[] {
     });
   }
 
-  const weekMatches = [...sourceText.matchAll(/\b(\d+)\s*(?:weeks?|months?|days?)\b/gi)];
+  const weekMatches = [...sourceText.matchAll(/\b(\d+)\s*(?:weeks?|months?|days?|hafta|hafte|mahina|mahine|din)\b/gi)];
   if (weekMatches.length >= 2) {
     const labels = [...new Set(weekMatches.map((m) => m[0].toLowerCase()))];
-    if (labels.length >= 2 && /deadline|launch|deliver|ready|by |in /.test(lower)) {
+    if (labels.length >= 2 && /deadline|launch|deliver|ready|by |in |chahiye|banwana|complete|karna/.test(lower)) {
       const normalizedDays = labels.map((l) => {
         const val = Number(l.match(/\d+/)?.[0] || 0);
-        if (l.includes('month')) return val * 30;
-        if (l.includes('week')) return val * 7;
+        if (l.includes('month') || l.includes('mahin')) return val * 30;
+        if (l.includes('week') || l.includes('haft')) return val * 7;
         return val;
       });
       const maxD = Math.max(...normalizedDays);
@@ -215,9 +229,19 @@ export function detectNumericConflicts(sourceText: string): DetectedConflict[] {
     }
   }
 
-  // Detect budget conflict (e.g., "₹50,000" vs "₹2,00,000" or "$5,000" vs "$20,000")
-  const budgetMatches = [...sourceText.matchAll(/(?:₹|\$|€|£)\s*(\d[\d,]*)/g)];
-  const uniqueBudgets = [...new Set(budgetMatches.map((m) => Number(m[1].replace(/,/g, ''))))].filter((n) => n > 0);
+  // Detect budget conflict (e.g., "₹50,000" vs "₹2,00,000" or "$5,000" vs "$20,000" or "50k" vs "2 lakh")
+  const budgetMatches = [...sourceText.matchAll(/(?:₹|\$|€|£|rs\.?\s*)\s*(\d[\d,]*)(?:\s*(k|lakh|lac))?/gi)];
+  const uniqueBudgets = [
+    ...new Set(
+      budgetMatches.map((m) => {
+        const raw = Number(m[1].replace(/,/g, ''));
+        const unit = (m[2] || '').toLowerCase();
+        if (unit === 'k') return raw * 1000;
+        if (unit === 'lakh' || unit === 'lac') return raw * 100_000;
+        return raw;
+      })
+    ),
+  ].filter((n) => n > 0);
   if (uniqueBudgets.length >= 2) {
     const sorted = uniqueBudgets.sort((a, b) => a - b);
     if (sorted[sorted.length - 1] / sorted[0] >= 1.5) {
@@ -230,6 +254,66 @@ export function detectNumericConflicts(sourceText: string): DetectedConflict[] {
   }
 
   return conflicts;
+}
+
+export function parseWhatsAppThread(rawText: string): ThreadMessage[] {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const messages: ThreadMessage[] = [];
+  let idx = 1;
+
+  for (const line of lines) {
+    // Pattern 1: [10:15 AM, 12/05/2026] Sender: Message
+    const bracketed = line.match(/^\[([^\]]+)\]\s*([^:]{1,40}):\s*(.+)$/);
+    if (bracketed) {
+      messages.push({
+        id: `MSG-${String(idx++).padStart(3, '0')}`,
+        timestamp: bracketed[1].trim(),
+        sender: bracketed[2].trim(),
+        body: bracketed[3].trim(),
+      });
+      continue;
+    }
+
+    // Pattern 2: 12/05/26, 10:15 am - Sender: Message
+    const exported = line.match(/^(\d{1,2}[/-]\d{1,2}[/-]\d{2,4},?\s+[^-]+?)\s*-\s*([^:]{1,40}):\s*(.+)$/);
+    if (exported) {
+      messages.push({
+        id: `MSG-${String(idx++).padStart(3, '0')}`,
+        timestamp: exported[1].trim(),
+        sender: exported[2].trim(),
+        body: exported[3].trim(),
+      });
+      continue;
+    }
+
+    // Pattern 3: Sender: Message
+    const labeled = line.match(/^([A-Za-z][A-Za-z0-9\s._-]{1,28}):\s+(.+)$/);
+    if (labeled && !/^https?$/i.test(labeled[1])) {
+      messages.push({
+        id: `MSG-${String(idx++).padStart(3, '0')}`,
+        timestamp: `Msg ${idx}`,
+        sender: labeled[1].trim(),
+        body: labeled[2].trim(),
+      });
+      continue;
+    }
+
+    if (messages.length > 0) {
+      messages[messages.length - 1].body += ` ${line}`;
+    } else {
+      messages.push({
+        id: `MSG-${String(idx++).padStart(3, '0')}`,
+        timestamp: `Msg ${idx}`,
+        sender: 'Client',
+        body: line,
+      });
+    }
+  }
+
+  return messages;
 }
 
 /* ── 3. Deterministic Duplicate Requirement Detector ── */
@@ -1016,6 +1100,313 @@ export function invalidateProofChainForRequirements(
   };
 }
 
+function explainUnverifiedEvidence(ev: ImplementationEvidence, reqStatus: Requirement['status']): string {
+  switch (ev.status) {
+    case 'Outdated':
+      return 'Invalidated after requirement scope changed; re-implementation & re-verification required.';
+    case 'Rejected':
+      return 'Marked Rejected during review — proof does not satisfy requirement acceptance criteria.';
+    case 'Pending Review':
+      return reqStatus === 'Confirmed'
+        ? 'Submitted for review but awaiting reviewer or automated confirmation.'
+        : `Awaiting confirmation because linked requirement is ${reqStatus}.`;
+    case 'Submitted':
+      return 'Submitted raw artifact; not yet checked against acceptance criteria.';
+    case 'Verified':
+      return 'Verified against requirement and acceptance criteria.';
+  }
+}
+
+export function auditProofChainIntegrity(
+  project: Pick<
+    Project,
+    'requirements' | 'acceptanceCriteria' | 'risks' | 'scenarioGroups' | 'changeProposals' | 'tasks' | 'implementationEvidence'
+  >
+): ProofChainIntegrityReport {
+  const readiness = computeReleaseReadiness(project);
+  const activeReqs = project.requirements.filter((r) => r.category !== 'exclusion');
+  const criteria = project.acceptanceCriteria;
+  const tasks = project.tasks || [];
+  const evidence = project.implementationEvidence || [];
+  const changes = project.changeProposals || [];
+
+  const approvedRequirementIds: string[] = [];
+  const evidenceLinkedRequirementIds: string[] = [];
+  const verifiedEvidenceIds: string[] = [];
+  const unverifiedEvidenceReasons: ProofChainIntegrityReport['unverifiedEvidenceReasons'] = [];
+  const passingTestIds: string[] = [];
+  const incompleteRequirementReasons: ProofChainIntegrityReport['incompleteRequirementReasons'] = [];
+  const invalidatedItems: ProofChainIntegrityReport['invalidatedItems'] = [];
+  const rows: RequirementIntegrityRow[] = [];
+
+  for (const c of criteria) {
+    if (c.executionStatus === 'Passed') {
+      passingTestIds.push(c.id);
+    }
+  }
+
+  for (const req of activeReqs) {
+    const reqCriteria = criteria.filter((c) => c.requirementId === req.id);
+    const reqTasks = tasks.filter((t) => t.requirementId === req.id);
+    const reqTaskIds = new Set(reqTasks.map((t) => t.id));
+    const reqEvidence = evidence.filter((e) => e.requirementId === req.id || (e.taskId && reqTaskIds.has(e.taskId)));
+    const clientApproval = req.clientApproval ?? 'Pending';
+    const quoteVerified =
+      req.verificationState === 'verified_exact' || req.verificationState === 'verified_normalized';
+
+    if (clientApproval === 'Approved') {
+      approvedRequirementIds.push(req.id);
+    }
+    if (reqEvidence.length > 0) {
+      evidenceLinkedRequirementIds.push(req.id);
+    }
+
+    const reqVerifiedEvidence = reqEvidence.filter((e) => e.status === 'Verified');
+    const reqUnverifiedEvidence = reqEvidence.filter((e) => e.status !== 'Verified');
+    for (const ev of reqVerifiedEvidence) {
+      verifiedEvidenceIds.push(ev.id);
+    }
+    for (const ev of reqUnverifiedEvidence) {
+      unverifiedEvidenceReasons.push({
+        evidenceId: ev.id,
+        requirementId: req.id,
+        status: ev.status,
+        reason: explainUnverifiedEvidence(ev, req.status),
+      });
+    }
+
+    const appliedChangesForReq = changes.filter(
+      (ch) =>
+        (ch.status === 'Applied' || ch.status === 'Approved') &&
+        (ch.targetRequirementId === req.id || ch.impactedRequirementIds.includes(req.id))
+    );
+    const changeTags = appliedChangesForReq.map((ch) => `${ch.id}: ${ch.title}`);
+
+    const outdatedTasks = reqTasks.filter((t) => t.status === 'Outdated');
+    const outdatedEv = reqEvidence.filter((e) => e.status === 'Outdated');
+    for (const t of outdatedTasks) {
+      invalidatedItems.push({
+        itemType: 'Task',
+        itemId: t.id,
+        requirementId: req.id,
+        reason: changeTags.length > 0 ? `Invalidated by ${changeTags[0]}` : 'Task marked Outdated after requirement change.',
+      });
+    }
+    for (const e of outdatedEv) {
+      invalidatedItems.push({
+        itemType: 'Evidence',
+        itemId: e.id,
+        requirementId: req.id,
+        reason: changeTags.length > 0 ? `Invalidated by ${changeTags[0]}` : 'Evidence marked Outdated after requirement change.',
+      });
+    }
+
+    const passedTestsCount = reqCriteria.filter((c) => c.executionStatus === 'Passed').length;
+    const failedTestsCount = reqCriteria.filter((c) => c.executionStatus === 'Failed').length;
+
+    const incompleteReasons: string[] = [];
+    if (req.status !== 'Confirmed') {
+      incompleteReasons.push(`Requirement status is ${req.status}`);
+    }
+    if (clientApproval !== 'Approved') {
+      incompleteReasons.push(`Client approval is ${clientApproval}`);
+    }
+    if (req.origin === 'client_text' && !quoteVerified) {
+      incompleteReasons.push('Source quote is unverified or missing');
+    }
+    if (reqCriteria.length === 0) {
+      incompleteReasons.push('No acceptance criteria defined');
+    } else if (passedTestsCount === 0) {
+      incompleteReasons.push('No passing acceptance test recorded');
+    }
+    if (failedTestsCount > 0) {
+      incompleteReasons.push(`${failedTestsCount} acceptance test(s) failed`);
+    }
+    if (reqTasks.length === 0) {
+      incompleteReasons.push('No development task linked');
+    } else if (!reqTasks.some((t) => t.status === 'Done')) {
+      incompleteReasons.push('Linked development tasks not marked Done');
+    }
+    if (reqEvidence.length === 0) {
+      incompleteReasons.push('No implementation evidence attached');
+    } else if (reqVerifiedEvidence.length === 0) {
+      incompleteReasons.push('Attached evidence is not yet Verified');
+    }
+    if (outdatedTasks.length > 0 || outdatedEv.length > 0) {
+      incompleteReasons.push('Contains change-invalidated (Outdated) tasks or evidence');
+    }
+
+    if (incompleteReasons.length > 0) {
+      incompleteRequirementReasons.push({
+        requirementId: req.id,
+        reasons: incompleteReasons,
+      });
+    }
+
+    const evidenceReason =
+      reqEvidence.length === 0
+        ? 'No implementation evidence attached yet.'
+        : reqUnverifiedEvidence.length === 0
+        ? `${reqVerifiedEvidence.length} verified evidence item(s).`
+        : reqUnverifiedEvidence.map((e) => `${e.id} (${e.status}): ${explainUnverifiedEvidence(e, req.status)}`).join(' ');
+
+    const rowStatus: RequirementIntegrityRow['rowStatus'] =
+      outdatedTasks.length > 0 || outdatedEv.length > 0
+        ? 'Invalidated'
+        : req.status === 'Conflicting' || req.status === 'Missing' || failedTestsCount > 0
+        ? 'Blocked'
+        : incompleteReasons.length === 0
+        ? 'Verified'
+        : 'Incomplete';
+
+    rows.push({
+      requirementId: req.id,
+      title: req.title,
+      reqStatus: req.status,
+      clientApproval,
+      quoteVerified,
+      hasEvidence: reqEvidence.length > 0,
+      verifiedEvidenceCount: reqVerifiedEvidence.length,
+      unverifiedEvidenceCount: reqUnverifiedEvidence.length,
+      evidenceReason,
+      passedTestsCount,
+      totalTestsCount: reqCriteria.length,
+      invalidatedByChanges: changeTags,
+      incompleteReasons,
+      rowStatus,
+    });
+  }
+
+  const unapprovedActiveIds = activeReqs
+    .filter((r) => (r.clientApproval ?? 'Pending') !== 'Approved')
+    .map((r) => r.id);
+  const allBlockers = [
+    ...readiness.blockers,
+    ...(unapprovedActiveIds.length > 0
+      ? [`${unapprovedActiveIds.length} active requirement(s) missing explicit Client Approval (${unapprovedActiveIds.slice(0, 4).join(', ')}).`]
+      : []),
+  ];
+  const isReleaseReady = readiness.isReleaseReady && unapprovedActiveIds.length === 0;
+  const releaseVerdictLabel: ReleaseReadinessReport['label'] = isReleaseReady
+    ? 'Release Ready'
+    : readiness.label;
+  const releaseVerdictReason = isReleaseReady
+    ? `Release Ready: all ${activeReqs.length} active requirements are client-approved, backed by verified implementation evidence, passing tests, and zero change-invalidated items.`
+    : `${releaseVerdictLabel}: ${allBlockers[0] || 'Verification gaps remain before sign-off.'}`;
+
+  const questions: ProofChainQuestionAnswer[] = [
+    {
+      id: 'approved',
+      question: '1. Which requirements are approved?',
+      headline: `${approvedRequirementIds.length} of ${activeReqs.length} active approved`,
+      detail:
+        approvedRequirementIds.length > 0
+          ? `Approved: ${approvedRequirementIds.join(', ')}.${unapprovedActiveIds.length > 0 ? ` Pending/other: ${unapprovedActiveIds.join(', ')}.` : ''}`
+          : 'No active requirements have explicit Client Approval yet.',
+      status: activeReqs.length > 0 && unapprovedActiveIds.length === 0 ? 'pass' : approvedRequirementIds.length > 0 ? 'warn' : 'fail',
+      requirementIds: approvedRequirementIds,
+    },
+    {
+      id: 'evidence_linked',
+      question: '2. Which requirements have linked evidence?',
+      headline: `${evidenceLinkedRequirementIds.length} of ${activeReqs.length} have evidence`,
+      detail:
+        evidenceLinkedRequirementIds.length > 0
+          ? `Linked: ${evidenceLinkedRequirementIds.join(', ')}.`
+          : 'No implementation evidence has been linked to any requirement yet.',
+      status:
+        activeReqs.length > 0 && evidenceLinkedRequirementIds.length === activeReqs.length
+          ? 'pass'
+          : evidenceLinkedRequirementIds.length > 0
+          ? 'warn'
+          : 'fail',
+      requirementIds: evidenceLinkedRequirementIds,
+    },
+    {
+      id: 'evidence_verified',
+      question: '3. Which evidence items are verified vs. unverified — and why?',
+      headline: `${verifiedEvidenceIds.length} verified · ${unverifiedEvidenceReasons.length} unverified`,
+      detail:
+        unverifiedEvidenceReasons.length > 0
+          ? unverifiedEvidenceReasons.map((u) => `${u.evidenceId} (${u.requirementId}, ${u.status}): ${u.reason}`).join(' | ')
+          : verifiedEvidenceIds.length > 0
+          ? `All ${verifiedEvidenceIds.length} linked evidence item(s) are Verified (${verifiedEvidenceIds.join(', ')}).`
+          : 'No evidence attached yet to verify.',
+      status:
+        evidence.length > 0 && unverifiedEvidenceReasons.length === 0
+          ? 'pass'
+          : verifiedEvidenceIds.length > 0
+          ? 'warn'
+          : 'fail',
+      requirementIds: [...new Set(unverifiedEvidenceReasons.map((u) => u.requirementId))],
+    },
+    {
+      id: 'tests_passing',
+      question: '4. Which acceptance tests are passing?',
+      headline: `${passingTestIds.length} of ${criteria.length} criteria passing`,
+      detail:
+        passingTestIds.length > 0
+          ? `Passing: ${passingTestIds.join(', ')}. (${readiness.failedTestsCount} failed, ${readiness.notExecutedTestsCount} not executed/blocked).`
+          : `0 passing out of ${criteria.length} acceptance criteria (${readiness.failedTestsCount} failed, ${readiness.notExecutedTestsCount} not executed/blocked).`,
+      status:
+        criteria.length > 0 && passingTestIds.length === criteria.length && readiness.failedTestsCount === 0
+          ? 'pass'
+          : passingTestIds.length > 0 && readiness.failedTestsCount === 0
+          ? 'warn'
+          : 'fail',
+      requirementIds: [...new Set(criteria.filter((c) => c.executionStatus === 'Passed').map((c) => c.requirementId))],
+    },
+    {
+      id: 'incomplete',
+      question: '5. Which requirements are incomplete?',
+      headline: `${incompleteRequirementReasons.length} of ${activeReqs.length} incomplete`,
+      detail:
+        incompleteRequirementReasons.length > 0
+          ? incompleteRequirementReasons.map((r) => `${r.requirementId}: ${r.reasons.join('; ')}`).join(' | ')
+          : activeReqs.length > 0
+          ? 'Zero incomplete requirements — full source-to-test chain closed.'
+          : 'No active requirements defined yet.',
+      status: activeReqs.length > 0 && incompleteRequirementReasons.length === 0 ? 'pass' : 'warn',
+      requirementIds: incompleteRequirementReasons.map((r) => r.requirementId),
+    },
+    {
+      id: 'invalidated',
+      question: '6. Which evidence or tests were invalidated by changes?',
+      headline: `${invalidatedItems.length} invalidated node(s)`,
+      detail:
+        invalidatedItems.length > 0
+          ? invalidatedItems.map((i) => `${i.itemType} ${i.itemId} (${i.requirementId}): ${i.reason}`).join(' | ')
+          : 'No evidence, tasks, or test runs have been invalidated by scope changes.',
+      status: invalidatedItems.length === 0 ? 'pass' : 'fail',
+      requirementIds: [...new Set(invalidatedItems.map((i) => i.requirementId))],
+    },
+    {
+      id: 'release_ready',
+      question: '7. Is the product release-ready — and why or why not?',
+      headline: releaseVerdictLabel,
+      detail: releaseVerdictReason,
+      status: isReleaseReady ? 'pass' : releaseVerdictLabel === 'Blocked' ? 'fail' : 'warn',
+      requirementIds: rows.filter((r) => r.rowStatus !== 'Verified').map((r) => r.requirementId),
+    },
+  ];
+
+  return {
+    generatedAt: new Date().toISOString(),
+    isReleaseReady,
+    releaseVerdictLabel,
+    releaseVerdictReason,
+    approvedRequirementIds,
+    evidenceLinkedRequirementIds,
+    verifiedEvidenceIds,
+    unverifiedEvidenceReasons,
+    passingTestIds,
+    incompleteRequirementReasons,
+    invalidatedItems,
+    questions,
+    rows,
+  };
+}
+
 /* ── 8. Honest Deterministic Demo Analyzer (when offline / Demo Mode) ── */
 
 function splitSentences(text: string): string[] {
@@ -1039,8 +1430,8 @@ export function analyzeRequestDeterministic(sourceText: string): {
   let reqCounter = 1;
   const nextReqId = () => `REQ-${String(reqCounter++).padStart(3, '0')}`;
 
-  // Detect exclusions explicitly stated
-  const exclusionRegex = /\b(do not|don't|exclude|excluding|without|no need for|not include|out of scope)\b/i;
+  // Detect exclusions explicitly stated (English + Hinglish)
+  const exclusionRegex = /\b(do not|don't|exclude|excluding|without|no need for|not include|out of scope|mat rakhna|nahi chahiye|abhi nahi|chhod do)\b/i;
 
   for (const sentence of sentences) {
     const verification = verifyQuoteInSource(sourceText, sentence);

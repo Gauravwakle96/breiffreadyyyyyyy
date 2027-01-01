@@ -22,7 +22,9 @@ import {
 } from './src/types/buildsignal.ts';
 import {
   MAX_UPLOAD_BYTES,
+  buildOcrDocumentRecord,
   parseUploadedDocumentBuffer,
+  verifyImageMagicSignature,
 } from './server/contextEngine.ts';
 import {
   ALLOWED_MODELS,
@@ -34,6 +36,11 @@ import {
   type PublicUser,
 } from './server/authStore.ts';
 import { ProjectEnvelopeSchema } from './server/projectSchema.ts';
+import {
+  MAX_XLSX_UPLOAD_BYTES,
+  buildSignoffWorkbookBuffer,
+  parseSignoffWorkbookBuffer,
+} from './server/excelWorkbook.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -48,6 +55,11 @@ const AI_GLOBAL_HOURLY_CEILING = Math.max(
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 },
+});
+
+const xlsxUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_XLSX_UPLOAD_BYTES, files: 1 },
 });
 
 function getAiClient(): GoogleGenAI | null {
@@ -617,6 +629,344 @@ async function createServer() {
         return;
       }
       res.status(201).json({ document: parsed.document });
+    });
+  });
+
+  /* ── Screenshot / Scanned PDF OCR Route (Multimodal Gemini with Magic-Byte Guard) ── */
+  app.post('/api/documents/ocr', uploadRateLimit, (req: AuthedRequest, res: Response) => {
+    upload.single('file')(req, res, async (uploadErr: unknown) => {
+      if (uploadErr) {
+        const msg = uploadErr instanceof Error ? uploadErr.message : 'Upload failed.';
+        res.status(400).json({ error: msg, code: 'UPLOAD_ERROR' });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({
+          error: 'Attach a PNG, JPG, WEBP screenshot or scanned PDF under the "file" field.',
+          code: 'MISSING_FILE',
+        });
+        return;
+      }
+
+      const sigCheck = verifyImageMagicSignature(req.file.originalname, req.file.buffer);
+      if (!('ok' in sigCheck)) {
+        res.status(sigCheck.status).json({ error: sigCheck.error, code: sigCheck.code });
+        return;
+      }
+
+      const ai = getAiClient();
+      const { userId, actorKey } = getActorIdentity(req);
+      if (!ai) {
+        store.recordAiErrorEvent(actorKey, '/api/documents/ocr', 'KEY_MISSING', 'GEMINI_API_KEY is not configured for OCR.');
+        res.status(503).json({
+          error: 'Vision OCR requires GEMINI_API_KEY on the server. Paste the brief text manually or configure GEMINI_API_KEY.',
+          code: 'KEY_MISSING',
+        });
+        return;
+      }
+
+      if (store.countGlobalRecentAiRequests(3_600_000) >= AI_GLOBAL_HOURLY_CEILING) {
+        res.status(429).json({ error: 'Server AI capacity limit temporarily reached.', code: 'RATE_LIMITED' });
+        return;
+      }
+      const userCfg = store.getUserAiConfig(userId);
+      const actorCap = userId ? userCfg.usageLimitPerHour : GUEST_HOURLY_CAP;
+      if (store.countRecentAiRequests(actorKey, 3_600_000) >= actorCap) {
+        res.status(429).json({ error: `Hourly AI cap (${actorCap}/hr) reached.`, code: 'HOURLY_CAP_REACHED' });
+        return;
+      }
+
+      const ocrSchema = z.object({
+        extractedText: z.string().min(3).max(40_000),
+        confidenceNote: z.string().min(3).max(240),
+      });
+
+      const base64Data = req.file.buffer.toString('base64');
+      const mediaBlock =
+        sigCheck.mimeType === 'application/pdf'
+          ? { type: 'document' as const, mime_type: 'application/pdf', data: base64Data }
+          : { type: 'image' as const, mime_type: sigCheck.mimeType, data: base64Data };
+
+      const ocrPrompt =
+        'Transcribe all readable software requirements, chat messages, bullet lists, tables, and timelines visible in this screenshot or scanned brief verbatim. Preserve original wording, numbers, dates, and Hinglish/English phrases accurately without inventing text. Note any blurry or unreadable lines in confidenceNote.';
+
+      let timerHandle: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const interaction = await Promise.race([
+          ai.interactions.create({
+            model: userCfg.activeModel,
+            system_instruction: `${PROMPT_INJECTION_GUARD} You are BuildSignal OCR Extractor. Extract visible text faithfully as structured JSON.`,
+            input: [mediaBlock, { type: 'text', text: ocrPrompt }],
+            store: false,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  extractedText: { type: 'string' },
+                  confidenceNote: { type: 'string' },
+                },
+                required: ['extractedText', 'confidenceNote'],
+              },
+            },
+          }),
+          new Promise<never>((_, reject) => {
+            timerHandle = setTimeout(() => {
+              const e = new Error('OCR timed out after 60s.') as Error & { status?: number; code?: string };
+              e.status = 504;
+              e.code = 'TIMEOUT';
+              reject(e);
+            }, 60_000);
+          }),
+        ]);
+
+        const rawText = interaction.output_text?.trim() || '';
+        store.recordAiUsageEvent({
+          actorKey,
+          endpoint: '/api/documents/ocr',
+          inputChars: ocrPrompt.length + Math.round(req.file.size / 16),
+          outputChars: rawText.length,
+          statusCode: 200,
+        });
+
+        const parsedJson = safeParseJson(rawText);
+        const validated = ocrSchema.safeParse(parsedJson);
+        if (!validated.success) {
+          res.status(502).json({ error: 'OCR output failed strict schema validation.', code: 'SCHEMA_INVALID' });
+          return;
+        }
+
+        const doc = buildOcrDocumentRecord({
+          originalname: sigCheck.safeName,
+          mimeType: sigCheck.mimeType,
+          sizeBytes: req.file.size,
+          kind: sigCheck.mimeType === 'application/pdf' ? 'pdf' : 'image',
+          extractedText: validated.data.extractedText,
+        });
+
+        res.status(201).json({
+          document: doc,
+          extractedText: doc.textContent,
+          confidenceNote: validated.data.confidenceNote,
+          warning: 'Images are not automatically redacted by text PII Shield — blur sensitive phone numbers, emails, or UPI IDs before uploading screenshots.',
+        });
+      } catch (err) {
+        handleAiError(req, res, err, '/api/documents/ocr');
+      } finally {
+        if (timerHandle) clearTimeout(timerHandle);
+      }
+    });
+  });
+
+  /* ── Deep GitHub Commit / PR Verification (Strict GitHub URL Allowlist, SSRF-Safe) ── */
+  const GITHUB_EVIDENCE_RE =
+    /^https:\/\/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)\/(commit\/([0-9a-fA-F]{7,40})|pull\/(\d+))\/?$/;
+
+  app.post('/api/evidence/verify-github', uploadRateLimit, async (req: AuthedRequest, res: Response) => {
+    const schema = z.object({
+      url: z.string().trim().min(10).max(400),
+      requirementTitle: z.string().trim().max(240).optional(),
+      requirementDescription: z.string().trim().max(1000).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Provide a valid GitHub commit or pull request URL.', code: 'BAD_INPUT' });
+      return;
+    }
+
+    const match = parsed.data.url.match(GITHUB_EVIDENCE_RE);
+    if (!match) {
+      res.status(400).json({
+        error: 'Only public https://github.com/<owner>/<repo>/commit/<sha> or /pull/<number> URLs are permitted.',
+        code: 'INVALID_GITHUB_URL',
+      });
+      return;
+    }
+
+    const owner = match[1];
+    const repo = match[2];
+    const commitSha = match[4];
+    const prNumber = match[5];
+    const isPr = Boolean(prNumber);
+    const repoSlug = `${owner}/${repo}`;
+
+    const apiUrl = isPr
+      ? `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${encodeURIComponent(prNumber)}`
+      : `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(commitSha)}`;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const ghHeaders: Record<string, string> = {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'BuildSignal-ProofChain-Verifier',
+      };
+      if (process.env.GITHUB_TOKEN?.trim()) {
+        ghHeaders.Authorization = `Bearer ${process.env.GITHUB_TOKEN.trim()}`;
+      }
+
+      const ghRes = await fetch(apiUrl, { headers: ghHeaders, signal: controller.signal });
+      if (!ghRes.ok) {
+        const msg =
+          ghRes.status === 404
+            ? `GitHub returned 404 Not Found for ${repoSlug} (${isPr ? `PR #${prNumber}` : commitSha.slice(0, 7)}). Private repositories require a token.`
+            : ghRes.status === 403 || ghRes.status === 429
+            ? 'GitHub API rate limit reached cleanly. Retry shortly or attach manual review notes.'
+            : `GitHub API returned status ${ghRes.status}.`;
+        res.status(ghRes.status === 404 ? 404 : 502).json({ error: msg, code: 'GITHUB_FETCH_FAILED' });
+        return;
+      }
+
+      const payload = (await ghRes.json()) as Record<string, unknown>;
+      let sha = commitSha || '';
+      let state = 'committed';
+      let merged: boolean | undefined;
+      let author = 'unknown';
+      let timestamp = new Date().toISOString();
+      let titleOrMessage = '';
+      let changedFiles: string[] = [];
+
+      if (isPr) {
+        sha = String(payload.merge_commit_sha || (payload.head as { sha?: string } | undefined)?.sha || `PR#${prNumber}`).slice(0, 40);
+        state = String(payload.state || 'open');
+        merged = Boolean(payload.merged);
+        author = String((payload.user as { login?: string } | undefined)?.login || 'unknown');
+        timestamp = String(payload.merged_at || payload.updated_at || payload.created_at || timestamp);
+        titleOrMessage = `${String(payload.title || '')} ${String(payload.body || '').slice(0, 200)}`.trim();
+
+        const filesRes = await fetch(
+          `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${encodeURIComponent(prNumber)}/files?per_page=30`,
+          { headers: ghHeaders, signal: controller.signal }
+        ).catch(() => null);
+        if (filesRes?.ok) {
+          const filesJson = (await filesRes.json().catch(() => [])) as Array<{ filename?: string }>;
+          changedFiles = filesJson.map((f) => String(f.filename || '')).filter(Boolean).slice(0, 30);
+        }
+      } else {
+        sha = String(payload.sha || commitSha).slice(0, 40);
+        const commitObj = (payload.commit || {}) as {
+          message?: string;
+          author?: { name?: string; date?: string };
+        };
+        author = String(
+          (payload.author as { login?: string } | undefined)?.login || commitObj.author?.name || 'unknown'
+        );
+        timestamp = String(commitObj.author?.date || timestamp);
+        titleOrMessage = String(commitObj.message || '').split('\n')[0].slice(0, 360);
+        const filesArr = Array.isArray(payload.files) ? (payload.files as Array<{ filename?: string }>) : [];
+        changedFiles = filesArr.map((f) => String(f.filename || '')).filter(Boolean).slice(0, 30);
+      }
+
+      // Deterministic token overlap scoring against requirement title & description
+      const stopWords = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'must', 'should', 'have', 'will', 'when', 'user', 'users']);
+      const reqTokens = Array.from(
+        new Set(
+          `${parsed.data.requirementTitle || ''} ${parsed.data.requirementDescription || ''}`
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, ' ')
+            .split(/\s+/)
+            .filter((t) => t.length >= 3 && !stopWords.has(t))
+        )
+      );
+      const ghHaystack = `${titleOrMessage} ${changedFiles.join(' ')}`.toLowerCase();
+      const matchedTokens = reqTokens.filter((t) => ghHaystack.includes(t));
+      const relevanceScore =
+        reqTokens.length === 0
+          ? 50
+          : Math.min(100, Math.round((matchedTokens.length / Math.min(reqTokens.length, 6)) * 100));
+      const relevanceStatus = relevanceScore >= 25 ? 'Aligned' : 'Weak Match — Verify Manually';
+      const relevanceReason =
+        reqTokens.length === 0
+          ? 'Fetched GitHub metadata cleanly; attach requirement context to score keyword overlap.'
+          : matchedTokens.length > 0
+          ? `Matched ${matchedTokens.length} requirement keyword(s) (${matchedTokens.slice(0, 4).join(', ')}) across commit/PR metadata and ${changedFiles.length} file(s).`
+          : `Zero requirement keywords matched "${titleOrMessage.slice(0, 80)}" or changed filenames — verify manually before marking Verified.`;
+
+      res.json({
+        verification: {
+          repo: repoSlug,
+          kind: isPr ? 'pr' : 'commit',
+          sha,
+          state: merged ? 'merged' : state,
+          merged,
+          author,
+          timestamp,
+          titleOrMessage: titleOrMessage.slice(0, 380) || '(no commit message)',
+          changedFiles,
+          relevanceScore,
+          relevanceStatus,
+          relevanceReason,
+          verifiedAt: new Date().toISOString(),
+        },
+      });
+    } catch (err) {
+      const isAbort = err instanceof DOMException && err.name === 'AbortError';
+      res.status(isAbort ? 504 : 502).json({
+        error: isAbort ? 'GitHub API lookup timed out after 8s.' : 'Could not reach GitHub API.',
+        code: isAbort ? 'TIMEOUT' : 'GITHUB_ERROR',
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  /* ── Protected 5-Sheet Excel Export & Validated Client Reply Round-Trip Import ── */
+  app.post('/api/export/xlsx', uploadRateLimit, async (req: AuthedRequest, res: Response) => {
+    const parsed = ProjectEnvelopeSchema.safeParse(req.body?.project);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid project payload for Excel workbook export.', code: 'BAD_INPUT' });
+      return;
+    }
+    try {
+      const buffer = await buildSignoffWorkbookBuffer(parsed.data as Project);
+      const slug =
+        parsed.data.name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/(^-|-$)/g, '')
+          .slice(0, 40) || 'buildsignal';
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader('Content-Disposition', `attachment; filename="${slug}-signoff.xlsx"`);
+      res.send(buffer);
+    } catch (err) {
+      console.error('[BuildSignal XLSX Export Error]', err);
+      res.status(500).json({ error: 'Failed to generate Excel workbook.', code: 'EXPORT_ERROR' });
+    }
+  });
+
+  app.post('/api/import/xlsx', uploadRateLimit, (req: AuthedRequest, res: Response) => {
+    xlsxUpload.single('file')(req, res, async (uploadErr: unknown) => {
+      if (uploadErr) {
+        const msg = uploadErr instanceof Error ? uploadErr.message : 'Excel upload failed.';
+        res.status(400).json({ error: msg, code: 'UPLOAD_ERROR' });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({ error: 'Attach a .xlsx workbook under the "file" field.', code: 'MISSING_FILE' });
+        return;
+      }
+      let rawProject: unknown;
+      try {
+        rawProject = typeof req.body?.project === 'string' ? JSON.parse(req.body.project) : req.body?.project;
+      } catch {
+        res.status(400).json({ error: 'Invalid project JSON alongside workbook.', code: 'BAD_INPUT' });
+        return;
+      }
+      const parsedProject = ProjectEnvelopeSchema.safeParse(rawProject);
+      if (!parsedProject.success) {
+        res.status(400).json({ error: 'Project context failed strict validation.', code: 'BAD_INPUT' });
+        return;
+      }
+      const result = await parseSignoffWorkbookBuffer(req.file.buffer, parsedProject.data as Project);
+      if ('error' in result) {
+        res.status(result.status).json({ error: result.error, code: result.code });
+        return;
+      }
+      res.json({ updates: result.updates, warnings: result.warnings });
     });
   });
 

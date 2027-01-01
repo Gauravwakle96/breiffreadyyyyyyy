@@ -6,6 +6,8 @@ import {
   Check,
   CheckCircle2,
   ClipboardCopy,
+  Eye,
+  EyeOff,
   FileSearch,
   GitBranch,
   Layers,
@@ -24,6 +26,7 @@ import {
   detectNumericConflicts,
   findVagueTerms,
 } from '../../engine/deterministic';
+import { scrubPiiForAi } from '../../engine/piiShield';
 
 const QUICK_PROMPTS = [
   {
@@ -40,6 +43,11 @@ const QUICK_PROMPTS = [
     label: 'Transit live',
     name: 'City Bus Ticket & Tracking',
     text: 'Build a platform where users search bus routes, book tickets, pay online, receive digital tickets and track vehicles. Vehicle tracking should refresh every 30 seconds. Payment gateway not decided yet.',
+  },
+  {
+    label: 'WhatsApp Hinglish',
+    name: 'Chai & Tiffin WhatsApp Brief',
+    text: '[10:12 AM] Client: Bhai ek simple sa chai delivery app jaldi banwana hai, thoda fast aur sasta chahiye.\n[10:14 AM] Client: Budget ₹50,000 hai, 2 hafte me launch chahiye par full app 2 mahine me complete karna.\n[10:16 AM] Client: Payment UPI chaiwala@okaxis pe aur call 9876543210 pe rakhna, admin analytics baad me dekhte hain.',
   },
 ];
 
@@ -63,6 +71,10 @@ export function OverviewView({
   const [pasteInput, setPasteInput] = useState(QUICK_PROMPTS[0].text);
   const [pasteTitle, setPasteTitle] = useState(QUICK_PROMPTS[0].name);
   const [copiedReply, setCopiedReply] = useState(false);
+  const [showMaskedPreview, setShowMaskedPreview] = useState(false);
+  const [showExamplesContent, setShowExamplesContent] = useState(true);
+
+  const piiPreview = useMemo(() => scrubPiiForAi(pasteInput), [pasteInput]);
 
   const readiness = useMemo(() => calculateReadiness(activeProject), [activeProject]);
   const proofCoverage = useMemo(() => calculateProofChainCoverage(activeProject), [activeProject]);
@@ -169,16 +181,16 @@ export function OverviewView({
               architecture options, test plans, and a live requirement-to-release proof chain.
             </p>
 
-            {/* Compound Dark + White Action CTA matching reference */}
-            <div className="mt-7 flex flex-wrap items-center gap-3 stagger-3">
-              <div className="inline-flex items-center rounded-full bg-black/55 backdrop-blur-md border border-white/18 p-1 pl-4 shadow-lg">
-                <span className="text-xs font-medium text-white/85 mr-3 whitespace-nowrap tabular-nums">
+            {/* Compound Action CTA: Highlighted Upload Button + Subdued Secondary Button */}
+            <div className="mt-7 flex flex-wrap items-center gap-3.5 stagger-3">
+              <div className="inline-flex items-center rounded-full bg-black/40 backdrop-blur-md border border-white/12 p-1 pl-4 shadow-md">
+                <span className="text-xs font-medium text-white/75 mr-3 whitespace-nowrap tabular-nums">
                   Spec {readiness.overallScore}/100
                 </span>
                 <button
                   type="button"
                   onClick={() => onNavigate('proofchain')}
-                  className="btn-porcelain inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold whitespace-nowrap"
+                  className="rounded-full px-3.5 py-1.5 text-xs font-medium text-white/85 bg-white/10 hover:bg-white/20 whitespace-nowrap transition-colors inline-flex items-center gap-1"
                 >
                   Try ProofChain
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -187,8 +199,9 @@ export function OverviewView({
               <button
                 type="button"
                 onClick={onOpenNewProject}
-                className="btn-spring inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-semibold text-white/90 bg-white/12 hover:bg-white/22 border border-white/20 backdrop-blur-md whitespace-nowrap"
+                className="btn-spring inline-flex items-center gap-2 rounded-full px-5 py-3 text-xs font-bold text-white bg-gradient-to-r from-[#DF691B] via-[#E87E25] to-[#F4A236] hover:scale-105 border-2 border-[#FFE0A0] shadow-[0_0_25px_rgba(243,162,54,0.65)] whitespace-nowrap"
               >
+                <Sparkles className="w-3.5 h-3.5 text-white animate-spin" style={{ animationDuration: '4s' }} />
                 Upload Brief &amp; Start
               </button>
             </div>
@@ -292,6 +305,32 @@ export function OverviewView({
                       <span className="text-[#991B1B] font-medium">{liveScan.conflicts[0].topic}.</span>
                     )}
                   </p>
+                </div>
+              )}
+
+              {/* PII Shield Transparent Preview Toggle */}
+              <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px]">
+                <span className="inline-flex items-center gap-1 text-[#4F4B45]">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#166534]" />
+                  PII Shield: {piiPreview.redactions.length} item(s) masked before AI
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowMaskedPreview((v) => !v)}
+                  className="inline-flex items-center gap-1 font-medium text-[#0F0E0D] hover:underline"
+                >
+                  {showMaskedPreview ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                  {showMaskedPreview ? 'Hide masked' : 'Preview Masked AI Payload'}
+                </button>
+              </div>
+              {showMaskedPreview && (
+                <div className="mt-2 rounded-xl border border-[#E4E0D8] bg-[#F7F6F3] p-2.5 text-[11px] text-[#0F0E0D] space-y-1.5">
+                  <p className="font-mono text-[10px] text-[#767169]">
+                    Local token map never leaves your browser:
+                  </p>
+                  <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[#0F0E0D]">
+                    {piiPreview.maskedText}
+                  </pre>
                 </div>
               )}
 
@@ -536,91 +575,102 @@ export function OverviewView({
         </div>
       </section>
 
-      {/* 4. Ready-to-Explore Scenarios (clean editorial white cards with bold tabular score) */}
-      <section>
+      {/* 4. Examples Section with Collapsible Content */}
+      <section id="examples-section">
         <div className="flex items-end justify-between gap-4 mb-5">
           <div>
             <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#767169]">Live sandboxes</p>
             <h2 className="mt-1 text-xl sm:text-2xl font-semibold text-[#0F0E0D]">Ready-to-explore scenarios</h2>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('dashboard')}
-            className="btn-gloss-glass px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap"
-          >
-            View all projects
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowExamplesContent((v) => !v)}
+              className="btn-gloss-glass px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5"
+            >
+              {showExamplesContent ? 'Hide Content ▲' : 'Show Content ▼'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('dashboard')}
+              className="btn-gloss-glass px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap"
+            >
+              View all projects
+            </button>
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-          {projects.slice(0, 4).map((proj, idx) => {
-            const r = calculateReadiness(proj);
-            const isSelected = proj.id === activeProject.id;
-            return (
-              <div
-                key={proj.id}
-                className={`card-lift bg-[#FFFFFF] border rounded-[22px] p-5 flex flex-col justify-between stagger-${(idx % 4) + 1} ${
-                  isSelected ? 'border-[#0F0E0D]/40' : 'border-[#E6E2DA]'
-                }`}
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-[#767169]">
-                    <span className="truncate font-medium">{proj.category}</span>
-                    {isSelected && <span className="font-mono font-semibold text-[#DF691B]">ACTIVE</span>}
-                  </div>
-                  <p className="mt-3 font-display text-4xl font-semibold text-[#0F0E0D] tabular-nums tracking-tight">
-                    {r.overallScore}
-                    <span className="text-base font-normal text-[#9E988E]">/100</span>
-                  </p>
-                  <div className="mt-2 h-1.5 w-full rounded-full progress-gloss-track overflow-hidden">
-                    <div
-                      className={`h-full w-full progress-bar-fill rounded-full ${
-                        r.overallScore >= 70
-                          ? 'bg-[#0D0D0E]'
-                          : 'bg-gradient-to-r from-[#DF691B] to-[#F4A236]'
-                      }`}
-                      style={{ transform: `scaleX(${Math.max(0.04, r.overallScore / 100)})` }}
-                    />
-                  </div>
-                  <h3 className="mt-4 text-sm font-semibold text-[#0F0E0D]">{proj.name}</h3>
-                  <p className="mt-1 text-xs text-[#6E6A63] leading-relaxed line-clamp-2">{proj.description}</p>
-                  <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-[#767169] font-mono tabular-nums">
-                    <span>{r.totalRequirements} reqs</span>
-                    <span>·</span>
-                    <span>{r.conflictingCount} conflicts</span>
-                    <span>·</span>
-                    <span>{r.missingCount} missing</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSelectProject(proj.id);
-                    onNavigate(proj.id === 'proj-transit-demo' ? 'proofchain' : 'workspace');
-                  }}
-                  className={`mt-4 inline-flex items-center justify-between w-full px-4 py-2.5 text-xs font-semibold rounded-full ${
-                    proj.id === 'proj-transit-demo' ? 'btn-obsidian' : 'btn-gloss-glass'
+        {showExamplesContent && (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 view-enter">
+            {projects.slice(0, 4).map((proj, idx) => {
+              const r = calculateReadiness(proj);
+              const isSelected = proj.id === activeProject.id;
+              return (
+                <div
+                  key={proj.id}
+                  className={`card-lift bg-[#FFFFFF] border rounded-[22px] p-5 flex flex-col justify-between stagger-${(idx % 4) + 1} ${
+                    isSelected ? 'border-[#0F0E0D]/40' : 'border-[#E6E2DA]'
                   }`}
                 >
-                  <span>
-                    {proj.id === 'proj-transit-demo'
-                      ? 'Open ProofChain'
-                      : isSelected
-                      ? 'Continue working'
-                      : 'Load scenario'}
-                  </span>
-                  {isSelected ? (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-[#DF691B]" />
-                  ) : proj.id === 'proj-transit-demo' ? (
-                    <GitBranch className="w-3.5 h-3.5 text-[#F4A236]" />
-                  ) : (
-                    <Layers className="w-3.5 h-3.5 text-[#767169]" />
-                  )}
-                </button>
-              </div>
-            );
-          })}
-        </div>
+                  <div>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[#767169]">
+                      <span className="truncate font-medium">{proj.category}</span>
+                      {isSelected && <span className="font-mono font-semibold text-[#DF691B]">ACTIVE</span>}
+                    </div>
+                    <p className="mt-3 font-display text-4xl font-semibold text-[#0F0E0D] tabular-nums tracking-tight">
+                      {r.overallScore}
+                      <span className="text-base font-normal text-[#9E988E]">/100</span>
+                    </p>
+                    <div className="mt-2 h-1.5 w-full rounded-full progress-gloss-track overflow-hidden">
+                      <div
+                        className={`h-full w-full progress-bar-fill rounded-full ${
+                          r.overallScore >= 70
+                            ? 'bg-[#0D0D0E]'
+                            : 'bg-gradient-to-r from-[#DF691B] to-[#F4A236]'
+                        }`}
+                        style={{ transform: `scaleX(${Math.max(0.04, r.overallScore / 100)})` }}
+                      />
+                    </div>
+                    <h3 className="mt-4 text-sm font-semibold text-[#0F0E0D]">{proj.name}</h3>
+                    <p className="mt-1 text-xs text-[#6E6A63] leading-relaxed line-clamp-2">{proj.description}</p>
+                    <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-[#767169] font-mono tabular-nums">
+                      <span>{r.totalRequirements} reqs</span>
+                      <span>·</span>
+                      <span>{r.conflictingCount} conflicts</span>
+                      <span>·</span>
+                      <span>{r.missingCount} missing</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectProject(proj.id);
+                      onNavigate(proj.id === 'proj-transit-demo' ? 'proofchain' : 'workspace');
+                    }}
+                    className={`mt-4 inline-flex items-center justify-between w-full px-4 py-2.5 text-xs font-semibold rounded-full ${
+                      proj.id === 'proj-transit-demo' ? 'btn-obsidian' : 'btn-gloss-glass'
+                    }`}
+                  >
+                    <span>
+                      {proj.id === 'proj-transit-demo'
+                        ? 'Open ProofChain'
+                        : isSelected
+                        ? 'Continue working'
+                        : 'Load scenario'}
+                    </span>
+                    {isSelected ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#DF691B]" />
+                    ) : proj.id === 'proj-transit-demo' ? (
+                      <GitBranch className="w-3.5 h-3.5 text-[#F4A236]" />
+                    ) : (
+                      <Layers className="w-3.5 h-3.5 text-[#767169]" />
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
     </div>
   );

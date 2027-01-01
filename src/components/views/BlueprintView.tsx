@@ -1,6 +1,7 @@
-import React from 'react';
-import { Loader2, Lock, RefreshCw, Sparkles, Unlock } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { CheckCircle2, Loader2, Lock, RefreshCw, ShieldAlert, Sparkles, Unlock } from 'lucide-react';
 import type { Project, ProjectBlueprint } from '../../types/buildsignal';
+import { auditProofChainIntegrity } from '../../engine/deterministic';
 
 export type RegenerableBlueprintSection =
   | 'overview'
@@ -33,6 +34,7 @@ export function BlueprintView({
 }) {
   const bp = project.blueprint;
   const locked = new Set(project.blueprintApprovedSections || []);
+  const integrity = useMemo(() => auditProofChainIntegrity(project), [project]);
 
   function SectionControls({ section }: { section: RegenerableBlueprintSection }) {
     const isLocked = locked.has(section);
@@ -95,6 +97,37 @@ export function BlueprintView({
             <RefreshCw className="w-3.5 h-3.5 text-[#0F0E0D]" />
             Rebuild from Confirmed State
           </button>
+        </div>
+      </div>
+
+      {/* ProofChain Integrity & Release Gate Summary */}
+      <div
+        className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 ${
+          integrity.isReleaseReady
+            ? 'border-[#15803D]/30 bg-[#F0FDF4]'
+            : integrity.releaseVerdictLabel === 'Blocked'
+            ? 'border-[#B91C1C]/25 bg-[#FEF2F2]'
+            : 'border-[#CA8A04]/40 bg-[#FDF2E4]'
+        }`}
+      >
+        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+          {integrity.isReleaseReady ? (
+            <CheckCircle2 className="w-4 h-4 text-[#166534] shrink-0 mt-0.5" />
+          ) : (
+            <ShieldAlert className="w-4 h-4 text-[#9A3F0B] shrink-0 mt-0.5" />
+          )}
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-[#0F0E0D]">
+              Release Gate: {integrity.releaseVerdictLabel}
+            </p>
+            <p className="text-xs text-[#4F4B45] mt-0.5">{integrity.releaseVerdictReason}</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-3 font-mono text-[11px] text-[#0F0E0D]">
+          <span>Approved: {integrity.approvedRequirementIds.length}/{integrity.rows.length}</span>
+          <span>Verified Ev: {integrity.verifiedEvidenceIds.length}</span>
+          <span>Passing Tests: {integrity.passingTestIds.length}</span>
+          <span>Invalidated: {integrity.invalidatedItems.length}</span>
         </div>
       </div>
 

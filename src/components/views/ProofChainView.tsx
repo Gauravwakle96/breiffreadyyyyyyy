@@ -6,9 +6,11 @@ import {
   ExternalLink,
   GitCommit,
   Link2,
+  Loader2,
   Plus,
   RotateCcw,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import type {
@@ -20,6 +22,7 @@ import type {
   TaskStatus,
 } from '../../types/buildsignal';
 import {
+  auditProofChainIntegrity,
   calculateProofChainCoverage,
   computeReleaseReadiness,
   isSafeHttpUrl,
@@ -33,6 +36,8 @@ interface ProofChainViewProps {
   onDeleteTask: (taskId: string) => void;
   onAddEvidence: (evidence: Omit<ImplementationEvidence, 'id' | 'submittedAt'>) => void;
   onUpdateEvidenceStatus: (evidenceId: string, status: ImplementationEvidenceStatus) => void;
+  onVerifyGitHubEvidence?: (evidenceId: string) => Promise<void>;
+  verifyingEvidenceId?: string | null;
   onDeleteEvidence: (evidenceId: string) => void;
   onUpdateCriterionExecution: (criterionId: string, executionStatus: 'Not Executed' | 'Passed' | 'Failed' | 'Blocked') => void;
   onApplyChangeProposal?: (proposalId: string) => void;
@@ -71,6 +76,8 @@ export function ProofChainView({
   onDeleteTask,
   onAddEvidence,
   onUpdateEvidenceStatus,
+  onVerifyGitHubEvidence,
+  verifyingEvidenceId,
   onDeleteEvidence,
   onUpdateCriterionExecution,
   onApplyChangeProposal,
@@ -84,6 +91,7 @@ export function ProofChainView({
   );
 
   const [selectedReqId, setSelectedReqId] = useState<string>(activeReqs[0]?.id || '');
+  const [auditFilter, setAuditFilter] = useState<'all' | 'Verified' | 'Invalidated' | 'Blocked' | 'Incomplete'>('all');
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskOwner, setNewTaskOwner] = useState('Engineering');
   const [newEvKind, setNewEvKind] = useState<EvidenceKind>('Commit');
@@ -93,6 +101,11 @@ export function ProofChainView({
 
   const coverage = useMemo(() => calculateProofChainCoverage(project), [project]);
   const readiness = useMemo(() => computeReleaseReadiness(project), [project]);
+  const integrity = useMemo(() => auditProofChainIntegrity(project), [project]);
+  const filteredAuditRows = useMemo(
+    () => (auditFilter === 'all' ? integrity.rows : integrity.rows.filter((row) => row.rowStatus === auditFilter)),
+    [auditFilter, integrity.rows]
+  );
 
   const effectiveSelectedId = activeReqs.some((r) => r.id === selectedReqId)
     ? selectedReqId
@@ -527,6 +540,8 @@ export function ProofChainView({
                   ) : (
                     reqEvidence.map((ev) => {
                       const clickable = isSafeHttpUrl(ev.reference);
+                      const isGitHubUrl = /^https:\/\/github\.com\/[^/]+\/[^/]+\/(commit|pull)\//.test(ev.reference.trim());
+                      const gh = ev.githubVerification;
                       return (
                         <div
                           key={ev.id}
@@ -547,18 +562,55 @@ export function ProofChainView({
                                   href={ev.reference}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-[#0F0E0D] hover:underline"
+                                  className="inline-flex items-center gap-1 text-[#0F0E0D] hover:underline break-all"
                                 >
                                   {ev.reference}
-                                  <ExternalLink className="h-3 w-3" />
+                                  <ExternalLink className="h-3 w-3 shrink-0" />
                                 </a>
                               ) : (
                                 <span className="font-mono text-[11px]">{ev.reference}</span>
                               )}
                             </p>
                             <p className="mt-1 text-[11px] text-[#767169]">{ev.summary}</p>
+                            {gh && (
+                              <div className="mt-2 rounded-lg border border-[#DCD6CC] bg-[#FFFFFF] px-2.5 py-2 text-[11px] space-y-1">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="font-mono font-semibold text-[#0F0E0D]">
+                                    {gh.repo} · {gh.kind === 'pr' ? 'PR' : 'Commit'} {gh.sha.slice(0, 7)} ({gh.state})
+                                  </span>
+                                  <span
+                                    className={`inline-flex items-center gap-1 font-semibold ${
+                                      gh.relevanceStatus === 'Aligned' ? 'text-[#166534]' : 'text-[#9A3F0B]'
+                                    }`}
+                                  >
+                                    <ShieldCheck className="w-3 h-3" />
+                                    {gh.relevanceStatus} · {gh.relevanceScore}%
+                                  </span>
+                                </div>
+                                <p className="text-[#4F4B45]">
+                                  Author: <span className="font-medium text-[#0F0E0D]">{gh.author}</span> · Changed files: {gh.changedFiles.length} · Checked {new Date(gh.verifiedAt).toLocaleDateString()}
+                                </p>
+                                <p className="text-[#0F0E0D] truncate">{gh.titleOrMessage}</p>
+                                <p className="text-[#767169]">{gh.relevanceReason}</p>
+                              </div>
+                            )}
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {isGitHubUrl && onVerifyGitHubEvidence && (
+                              <button
+                                type="button"
+                                disabled={verifyingEvidenceId === ev.id}
+                                onClick={() => onVerifyGitHubEvidence(ev.id)}
+                                className="inline-flex items-center gap-1 rounded border border-[#D4CEC4] bg-[#FFFFFF] px-2 py-1 text-[11px] font-semibold text-[#0F0E0D] hover:bg-[#F7F6F3] disabled:opacity-60"
+                              >
+                                {verifyingEvidenceId === ev.id ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <ShieldCheck className="h-3 w-3 text-[#166534]" />
+                                )}
+                                Verify GitHub
+                              </button>
+                            )}
                             <select
                               value={ev.status}
                               onChange={(e) =>
@@ -633,6 +685,169 @@ export function ProofChainView({
           ) : (
             <p className="text-sm text-[#767169]">No active requirements available yet.</p>
           )}
+        </div>
+      </div>
+
+      {/* 7-Question Verification Integrity Audit */}
+      <div className="rounded-2xl border border-[#E6E2DA] bg-[#FFFFFF] p-5 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E6E2DA] pb-4">
+          <div>
+            <p className="font-mono text-[11px] uppercase tracking-widest text-[#767169]">
+              Traceable Verification Integrity
+            </p>
+            <h2 className="mt-1 font-display text-lg font-semibold text-[#0F0E0D]">
+              7-Question ProofChain Integrity Audit
+            </h2>
+            <p className="mt-0.5 text-xs text-[#4F4B45]">
+              Deterministic audit answering approval, evidence verification, passing tests, incomplete gaps, change invalidation, and release verdict.
+            </p>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+              integrity.isReleaseReady
+                ? 'border-[#15803D]/30 bg-[#F0FDF4] text-[#166534]'
+                : integrity.releaseVerdictLabel === 'Blocked'
+                ? 'border-[#B91C1C]/30 bg-[#FEF2F2] text-[#B91C1C]'
+                : 'border-[#CA8A04]/40 bg-[#FDF2E4] text-[#9A3F0B]'
+            }`}
+          >
+            {integrity.isReleaseReady ? <CheckCircle2 className="h-3.5 w-3.5" /> : <ShieldAlert className="h-3.5 w-3.5" />}
+            {integrity.releaseVerdictLabel}
+          </span>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-2">
+          {integrity.questions.map((q) => (
+            <div
+              key={q.id}
+              className={`rounded-xl border p-3.5 ${
+                q.status === 'pass'
+                  ? 'border-[#E6E2DA] bg-[#F7F6F3]'
+                  : q.status === 'fail'
+                  ? 'border-[#B91C1C]/25 bg-[#FEF2F2]/60'
+                  : 'border-[#CA8A04]/30 bg-[#FDF2E4]/60'
+              } ${q.id === 'release_ready' ? 'md:col-span-2' : ''}`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[#0F0E0D]">{q.question}</p>
+                <span
+                  className={`font-mono text-[11px] font-semibold ${
+                    q.status === 'pass' ? 'text-[#166534]' : q.status === 'fail' ? 'text-[#B91C1C]' : 'text-[#9A3F0B]'
+                  }`}
+                >
+                  {q.headline}
+                </span>
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-[#4F4B45]">{q.detail}</p>
+              {q.requirementIds.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {q.requirementIds.slice(0, 6).map((rid) => (
+                    <button
+                      key={rid}
+                      type="button"
+                      onClick={() => setSelectedReqId(rid)}
+                      className="rounded border border-[#D4CEC4] bg-[#FFFFFF] px-2 py-0.5 font-mono text-[10px] font-medium text-[#0F0E0D] hover:border-[#0F0E0D]"
+                    >
+                      {rid}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+
+        {/* Per-Requirement Filterable Integrity Table */}
+        <div className="space-y-3 pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#767169]">
+              Requirement Integrity Matrix ({filteredAuditRows.length})
+            </h3>
+            <div className="flex flex-wrap gap-1.5">
+              {(['all', 'Invalidated', 'Blocked', 'Incomplete', 'Verified'] as const).map((filterKey) => (
+                <button
+                  key={filterKey}
+                  type="button"
+                  onClick={() => setAuditFilter(filterKey)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
+                    auditFilter === filterKey
+                      ? 'border-[#0F0E0D] bg-[#0F0E0D] text-white'
+                      : 'border-[#E6E2DA] bg-[#F7F6F3] text-[#4F4B45] hover:text-[#0F0E0D]'
+                  }`}
+                >
+                  {filterKey === 'all' ? 'All' : filterKey}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto rounded-xl border border-[#E6E2DA]">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead className="bg-[#F7F6F3] text-[11px] uppercase tracking-wider text-[#767169]">
+                <tr>
+                  <th className="px-3 py-2.5 font-semibold">Requirement</th>
+                  <th className="px-3 py-2.5 font-semibold">Client Approval</th>
+                  <th className="px-3 py-2.5 font-semibold">Evidence &amp; Why</th>
+                  <th className="px-3 py-2.5 font-semibold">Tests</th>
+                  <th className="px-3 py-2.5 font-semibold">Integrity Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E6E2DA] bg-[#FFFFFF]">
+                {filteredAuditRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-3 py-4 text-center text-xs text-[#767169]">
+                      No requirements match this filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredAuditRows.map((row) => (
+                    <tr
+                      key={row.requirementId}
+                      onClick={() => setSelectedReqId(row.requirementId)}
+                      className={`cursor-pointer transition-colors hover:bg-[#F7F6F3] ${
+                        effectiveSelectedId === row.requirementId ? 'bg-[#F2F0EB]' : ''
+                      }`}
+                    >
+                      <td className="px-3 py-2.5 align-top">
+                        <div className="font-mono text-[11px] font-semibold text-[#0F0E0D]">{row.requirementId}</div>
+                        <div className="mt-0.5 font-medium text-[#0F0E0D]">{row.title}</div>
+                      </td>
+                      <td className="px-3 py-2.5 align-top text-[#4F4B45]">{row.clientApproval}</td>
+                      <td className="px-3 py-2.5 align-top max-w-xs text-[#4F4B45]">
+                        <div className="font-mono text-[11px] text-[#0F0E0D]">
+                          {row.verifiedEvidenceCount} verified / {row.unverifiedEvidenceCount} unverified
+                        </div>
+                        <div className="mt-0.5 text-[11px] leading-snug text-[#767169]">{row.evidenceReason}</div>
+                      </td>
+                      <td className="px-3 py-2.5 align-top font-mono text-[11px] text-[#0F0E0D]">
+                        {row.passedTestsCount}/{row.totalTestsCount} passed
+                      </td>
+                      <td className="px-3 py-2.5 align-top">
+                        <span
+                          className={`inline-block font-mono text-[11px] font-semibold ${
+                            row.rowStatus === 'Verified'
+                              ? 'text-[#166534]'
+                              : row.rowStatus === 'Invalidated'
+                              ? 'text-[#9A3F0B]'
+                              : row.rowStatus === 'Blocked'
+                              ? 'text-[#B91C1C]'
+                              : 'text-[#4F4B45]'
+                          }`}
+                        >
+                          {row.rowStatus}
+                        </span>
+                        {row.incompleteReasons.length > 0 && (
+                          <div className="mt-0.5 text-[11px] text-[#767169]">
+                            {row.incompleteReasons.slice(0, 2).join('; ')}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 

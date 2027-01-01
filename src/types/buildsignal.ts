@@ -176,6 +176,22 @@ export type ImplementationEvidenceStatus =
   | 'Rejected'
   | 'Outdated';
 
+export interface GitHubEvidenceCheck {
+  repo: string;
+  kind: 'commit' | 'pr';
+  sha: string;
+  state: string;
+  merged?: boolean;
+  author: string;
+  timestamp: string;
+  titleOrMessage: string;
+  changedFiles: string[];
+  relevanceScore: number;
+  relevanceStatus: 'Aligned' | 'Weak Match — Verify Manually';
+  relevanceReason: string;
+  verifiedAt: string;
+}
+
 export interface ImplementationEvidence {
   id: string;
   requirementId: string;
@@ -185,6 +201,7 @@ export interface ImplementationEvidence {
   summary: string;
   status: ImplementationEvidenceStatus;
   submittedAt: string;
+  githubVerification?: GitHubEvidenceCheck;
 }
 
 export interface ProofChainCoverage {
@@ -219,6 +236,48 @@ export interface ReleaseReadinessReport {
   outdatedItemsCount: number;
   pendingEvidenceCount: number;
   blockers: string[];
+}
+
+export interface RequirementIntegrityRow {
+  requirementId: string;
+  title: string;
+  reqStatus: RequirementStatus;
+  clientApproval: NonNullable<Requirement['clientApproval']>;
+  quoteVerified: boolean;
+  hasEvidence: boolean;
+  verifiedEvidenceCount: number;
+  unverifiedEvidenceCount: number;
+  evidenceReason: string;
+  passedTestsCount: number;
+  totalTestsCount: number;
+  invalidatedByChanges: string[];
+  incompleteReasons: string[];
+  rowStatus: 'Verified' | 'Invalidated' | 'Blocked' | 'Incomplete';
+}
+
+export interface ProofChainQuestionAnswer {
+  id: 'approved' | 'evidence_linked' | 'evidence_verified' | 'tests_passing' | 'incomplete' | 'invalidated' | 'release_ready';
+  question: string;
+  headline: string;
+  detail: string;
+  status: 'pass' | 'warn' | 'fail';
+  requirementIds: string[];
+}
+
+export interface ProofChainIntegrityReport {
+  generatedAt: string;
+  isReleaseReady: boolean;
+  releaseVerdictLabel: ReleaseReadinessReport['label'];
+  releaseVerdictReason: string;
+  approvedRequirementIds: string[];
+  evidenceLinkedRequirementIds: string[];
+  verifiedEvidenceIds: string[];
+  unverifiedEvidenceReasons: Array<{ evidenceId: string; requirementId: string; status: ImplementationEvidenceStatus; reason: string }>;
+  passingTestIds: string[];
+  incompleteRequirementReasons: Array<{ requirementId: string; reasons: string[] }>;
+  invalidatedItems: Array<{ itemType: 'Task' | 'Evidence'; itemId: string; requirementId: string; reason: string }>;
+  questions: ProofChainQuestionAnswer[];
+  rows: RequirementIntegrityRow[];
 }
 
 export interface ChangeProposal {
@@ -304,7 +363,7 @@ export interface ProjectVersion {
   createdAt: string;
 }
 
-export type DocumentKind = 'txt' | 'md' | 'csv' | 'pdf' | 'docx' | 'paste';
+export type DocumentKind = 'txt' | 'md' | 'csv' | 'pdf' | 'docx' | 'image' | 'paste';
 
 export interface DocumentChunk {
   id: string;
@@ -326,6 +385,7 @@ export interface ProjectDocument {
   uploadedAt: string;
   charCount: number;
   pageCount?: number;
+  needsVisionOcr?: boolean;
 }
 
 export interface DomainIntelligence {
@@ -438,8 +498,16 @@ export interface Project {
   architecture?: ArchitectureRecommendation;
   copilotHistory?: CopilotMessage[];
   blueprintApprovedSections?: string[];
+  clientThreads?: ThreadMessage[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ThreadMessage {
+  id: string;
+  sender: string;
+  timestamp: string;
+  body: string;
 }
 
 export interface ReadinessBreakdown {
@@ -481,7 +549,9 @@ export interface EvaluationCase {
     | 'Performance'
     | 'Duplicates'
     | 'Exclusions'
-    | 'Hallucination Guard';
+    | 'Hallucination Guard'
+    | 'Hinglish'
+    | 'PII Shield';
   inputText: string;
   injectedQuote?: string;
   expectedVagueTerms?: string[];
@@ -491,6 +561,8 @@ export interface EvaluationCase {
   expectedTestability?: TestabilityStatus;
   expectedDuplicates?: boolean;
   expectedExclusionFound?: boolean;
+  expectedMaskedSubstrings?: string[];
+  expectedUnmaskedSubstrings?: string[];
 }
 
 export interface EvaluationResult {
@@ -521,6 +593,7 @@ export type AppView =
   | 'blueprint'
   | 'validation'
   | 'exports'
+  | 'privacy'
   | 'settings';
 
 /* ── Shared Zod schemas for validating server AI JSON responses ── */

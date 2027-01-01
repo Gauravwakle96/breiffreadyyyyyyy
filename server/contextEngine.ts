@@ -13,6 +13,7 @@ export const MAX_ZIP_ENTRIES = 400;
 export const PARSE_TIMEOUT_MS = 12_000;
 export const MAX_CONCURRENT_PARSES = 4;
 export const ALLOWED_EXTENSIONS = new Set(['.txt', '.md', '.csv', '.pdf', '.docx']);
+export const ALLOWED_IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 
 let activeParseCount = 0;
 
@@ -195,6 +196,105 @@ export function verifyMagicSignature(kind: DocumentKind, buffer: Buffer): { ok: 
   return { ok: true };
 }
 
+export function verifyImageMagicSignature(
+  originalname: string,
+  buffer: Buffer
+): { ok: true; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'application/pdf'; safeName: string } | ParsedDocumentError {
+  const safeName = sanitizeFileName(originalname || 'screenshot.png');
+  const ext = path.extname(safeName).toLowerCase();
+
+  if (!ALLOWED_IMAGE_EXTENSIONS.has(ext) && ext !== '.pdf') {
+    return {
+      status: 400,
+      code: 'UNSUPPORTED_IMAGE_TYPE',
+      error: `Unsupported OCR format "${ext || 'unknown'}". Allowed formats: PNG, JPG, WEBP, or scanned PDF.`,
+    };
+  }
+  if (!buffer || buffer.length === 0) {
+    return { status: 400, code: 'EMPTY_FILE', error: 'The uploaded screenshot or scan is empty.' };
+  }
+  if (buffer.length > MAX_UPLOAD_BYTES) {
+    return {
+      status: 413,
+      code: 'FILE_TOO_LARGE',
+      error: 'Image or scanned PDF exceeds the 5 MB upload limit.',
+    };
+  }
+
+  if (ext === '.png') {
+    const pngSig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    const match = buffer.length >= 8 && pngSig.every((b, idx) => buffer[idx] === b);
+    if (!match) {
+      return {
+        status: 422,
+        code: 'INVALID_MAGIC_BYTES',
+        error: 'File extension is .png, but content does not start with a valid PNG signature.',
+      };
+    }
+    return { ok: true, mimeType: 'image/png', safeName };
+  }
+
+  if (ext === '.jpg' || ext === '.jpeg') {
+    const match = buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+    if (!match) {
+      return {
+        status: 422,
+        code: 'INVALID_MAGIC_BYTES',
+        error: 'File extension is JPG/JPEG, but content does not match a valid JPEG signature.',
+      };
+    }
+    return { ok: true, mimeType: 'image/jpeg', safeName };
+  }
+
+  if (ext === '.webp') {
+    const riff = buffer.length >= 12 && buffer.subarray(0, 4).toString('ascii') === 'RIFF';
+    const webp = buffer.length >= 12 && buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+    if (!riff || !webp) {
+      return {
+        status: 422,
+        code: 'INVALID_MAGIC_BYTES',
+        error: 'File extension is .webp, but content does not match a valid RIFF/WEBP signature.',
+      };
+    }
+    return { ok: true, mimeType: 'image/webp', safeName };
+  }
+
+  // Scanned PDF fallback check
+  const headerSample = buffer.subarray(0, Math.min(1024, buffer.length)).toString('ascii');
+  if (!headerSample.includes('%PDF-')) {
+    return {
+      status: 422,
+      code: 'INVALID_MAGIC_BYTES',
+      error: 'File extension is .pdf, but content does not start with a valid %PDF- signature.',
+    };
+  }
+  return { ok: true, mimeType: 'application/pdf', safeName };
+}
+
+export function buildOcrDocumentRecord(input: {
+  originalname: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: 'image' | 'pdf';
+  extractedText: string;
+}): ProjectDocument {
+  const safeName = sanitizeFileName(input.originalname || 'ocr-upload');
+  const capped = input.extractedText.replace(/\r\n/g, '\n').replace(/\u0000/g, '').trim().slice(0, 40_000);
+  const docId = `DOC-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  return {
+    id: docId,
+    name: safeName,
+    mimeType: input.mimeType,
+    sizeBytes: input.sizeBytes,
+    kind: input.kind,
+    textContent: capped,
+    chunks: chunkDocumentText(docId, safeName, capped, 900, 120),
+    uploadedAt: new Date().toISOString(),
+    charCount: capped.length,
+    needsVisionOcr: false,
+  };
+}
+
 function runWorkerParse(kind: 'pdf' | 'docx', buffer: Buffer): Promise<{ text: string; pageCount?: number }> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(WORKER_URL, {
@@ -358,6 +458,7 @@ export async function parseUploadedDocumentBuffer(input: {
       uploadedAt: new Date().toISOString(),
       charCount: cappedText.length,
       pageCount,
+      needsVisionOcr: kind === 'pdf' && cappedText.length < 40,
     },
   };
 }

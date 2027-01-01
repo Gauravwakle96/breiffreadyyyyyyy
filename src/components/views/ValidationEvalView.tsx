@@ -129,15 +129,15 @@ export function ValidationEvalView({ project }: { project: Project }) {
         </div>
       </section>
 
-      {/* Live 20-Scenario Regression Evaluation Runner */}
+      {/* Live 26-Scenario Regression Evaluation Runner */}
       <section className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-lg overflow-hidden">
         <div className="p-5 border-b border-[#E6E2DA] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h2 className="text-sm font-semibold text-[#0F0E0D]">
-              Deterministic Regression Evaluation Suite (20 Scenarios)
+              Deterministic Regression Evaluation Suite (26 Scenarios)
             </h2>
             <p className="text-xs text-[#767169] mt-0.5">
-              Tests vagueness flagging, conflict detection, missing info, quote hallucination rejection, duplicate detection, and testability scoring live in your browser.
+              Tests vagueness flagging, Hinglish phrasing, PII Shield boundaries, conflict detection, quote hallucination rejection, duplicate detection, and testability scoring live in your browser.
             </p>
           </div>
           <button
@@ -146,13 +146,13 @@ export function ValidationEvalView({ project }: { project: Project }) {
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-[#0F0E0D] text-white rounded-md hover:bg-[#232220] whitespace-nowrap shrink-0 self-start sm:self-auto"
           >
             <Play className="w-3.5 h-3.5" />
-            {evalResults ? 'Re-Run All 20 Cases' : 'Run Evaluation Suite'}
+            {evalResults ? 'Re-Run All 26 Cases' : 'Run Evaluation Suite'}
           </button>
         </div>
 
         {!evalResults ? (
           <div className="p-10 text-center text-xs text-[#767169]">
-            Click “Run Evaluation Suite” to execute all 20 deterministic regression scenarios and inspect live results.
+            Click “Run Evaluation Suite” to execute all 26 deterministic regression scenarios and inspect live results.
           </div>
         ) : (
           <>

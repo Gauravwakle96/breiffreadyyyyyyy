@@ -7,9 +7,10 @@ import {
   findVagueTerms,
   verifyQuoteInSource,
 } from '../engine/deterministic';
+import { restorePiiLocally, scrubPiiForAi } from '../engine/piiShield';
 
 /**
- * 20-scenario deterministic regression dataset.
+ * 26-scenario deterministic regression dataset.
  * Results are calculated live in code — never hardcoded or fabricated.
  */
 export const EVALUATION_DATASET: EvaluationCase[] = [
@@ -157,6 +158,50 @@ export const EVALUATION_DATASET: EvaluationCase[] = [
     inputText: 'Deliver the storefront quickly for approximately ₹50,000.',
     expectedVagueTerms: ['quickly', 'approximately'],
   },
+  {
+    id: 'EV-21',
+    title: 'Hinglish urgency & subjective scope flagged ("jaldi", "sasta", "baad me")',
+    category: 'Hinglish',
+    inputText: 'Bhai ek simple sa chai app jaldi banwana hai, sasta rakhna aur analytics baad me dekhte hain.',
+    expectedVagueTerms: ['simple sa', 'jaldi', 'sasta', 'baad me'],
+  },
+  {
+    id: 'EV-22',
+    title: 'Hinglish duration conflict detected ("2 hafte" vs "2 mahine")',
+    category: 'Hinglish',
+    inputText: 'MVP 2 hafte me launch chahiye par full platform 2 mahine me complete karna hai.',
+    expectedConflict: true,
+  },
+  {
+    id: 'EV-23',
+    title: 'Hinglish explicit exclusion captured ("mat rakhna")',
+    category: 'Hinglish',
+    inputText: 'Customer wallet rakhna. iOS app abhi mat rakhna, phase 2 me dekhenge.',
+    expectedExclusionFound: true,
+  },
+  {
+    id: 'EV-24',
+    title: 'PII Shield masks Indian phone, UPI, email & PAN locally',
+    category: 'PII Shield',
+    inputText: 'Call +91 9876543210, email owner@chaiwala.in, UPI chai@okaxis, PAN ABCDE1234F.',
+    expectedMaskedSubstrings: ['[PHONE_1]', '[EMAIL_1]', '[UPI_1]', '[PAN_1]'],
+    expectedUnmaskedSubstrings: ['chai@', '9876543210'],
+  },
+  {
+    id: 'EV-25',
+    title: 'PII Shield preserves budgets & user counts without false positives',
+    category: 'PII Shield',
+    inputText: 'Budget is ₹50,000 for 50000 users in Q3, latency <= 2000 ms.',
+    expectedUnmaskedSubstrings: ['₹50,000', '50000 users', '2000 ms'],
+  },
+  {
+    id: 'EV-26',
+    title: 'PII Shield masks Aadhaar & PIN code while leaving scope numbers intact',
+    category: 'PII Shield',
+    inputText: 'KYC Aadhaar 2345 6789 0123 and PIN code: 411001 for 300 orders/day.',
+    expectedMaskedSubstrings: ['[AADHAAR_1]', '[PIN_1]'],
+    expectedUnmaskedSubstrings: ['300 orders/day'],
+  },
 ];
 
 export function runEvaluationSuite(): EvaluationResult[] {
@@ -284,6 +329,34 @@ export function runEvaluationSuite(): EvaluationResult[] {
       }
       expectedSummary = 'Flag near-duplicate pair';
       actualSummary = dupes.length > 0 ? `Flagged (${Math.round(dupes[0][2] * 100)}% overlap)` : 'No duplicates detected';
+    }
+
+    if (tc.expectedMaskedSubstrings || tc.expectedUnmaskedSubstrings) {
+      const scrubbed = scrubPiiForAi(tc.inputText);
+      const restored = restorePiiLocally(scrubbed.maskedText, scrubbed.map);
+      if (restored !== tc.inputText) {
+        passed = false;
+        falseNegatives.push('Local PII restoration did not match original input verbatim.');
+      }
+      for (const token of tc.expectedMaskedSubstrings || []) {
+        if (!scrubbed.maskedText.includes(token)) {
+          passed = false;
+          falseNegatives.push(`Missing expected mask token ${token}`);
+        }
+      }
+      for (const raw of tc.expectedUnmaskedSubstrings || []) {
+        const shouldBeHidden = Boolean(tc.expectedMaskedSubstrings && tc.expectedMaskedSubstrings.length > 0 && raw !== '300 orders/day');
+        if (shouldBeHidden && scrubbed.maskedText.includes(raw)) {
+          passed = false;
+          falsePositives.push(`Sensitive substring leaked into masked payload: ${raw}`);
+        }
+        if (!shouldBeHidden && !scrubbed.maskedText.includes(raw)) {
+          passed = false;
+          falsePositives.push(`Over-masked non-PII metric: ${raw}`);
+        }
+      }
+      expectedSummary = `Mask ${tc.expectedMaskedSubstrings?.length || 0} PII item(s), preserve metrics`;
+      actualSummary = `${scrubbed.redactions.length} masked token(s): ${scrubbed.maskedText.slice(0, 70)}`;
     }
 
     return {

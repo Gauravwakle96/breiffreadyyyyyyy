@@ -139,6 +139,22 @@ export const DevelopmentTaskRecordSchema = z.object({
   updatedAt: safeStr(80),
 });
 
+export const GitHubEvidenceCheckRecordSchema = z.object({
+  repo: safeStr(160),
+  kind: z.enum(['commit', 'pr']),
+  sha: safeStr(80),
+  state: safeStr(60),
+  merged: z.boolean().optional(),
+  author: safeStr(120),
+  timestamp: safeStr(80),
+  titleOrMessage: safeStr(400),
+  changedFiles: z.array(safeStr(300)).max(50),
+  relevanceScore: z.number().min(0).max(100),
+  relevanceStatus: z.enum(['Aligned', 'Weak Match — Verify Manually']),
+  relevanceReason: safeStr(400),
+  verifiedAt: safeStr(80),
+});
+
 export const ImplementationEvidenceRecordSchema = z.object({
   id: safeId,
   requirementId: safeId,
@@ -148,6 +164,7 @@ export const ImplementationEvidenceRecordSchema = z.object({
   summary: safeStr(1000),
   status: z.enum(['Submitted', 'Pending Review', 'Verified', 'Rejected', 'Outdated']),
   submittedAt: safeStr(80),
+  githubVerification: GitHubEvidenceCheckRecordSchema.optional(),
 });
 
 export const ChangeProposalRecordSchema = z.object({
@@ -238,7 +255,7 @@ export const ProjectDocumentRecordSchema = z.object({
   name: safeStr(160),
   mimeType: safeStr(120),
   sizeBytes: z.number().int().min(0).max(6 * 1024 * 1024),
-  kind: z.enum(['txt', 'md', 'csv', 'pdf', 'docx', 'paste']),
+  kind: z.enum(['txt', 'md', 'csv', 'pdf', 'docx', 'image', 'paste']),
   textContent: safeStr(45_000),
   chunks: z
     .array(
@@ -255,6 +272,7 @@ export const ProjectDocumentRecordSchema = z.object({
   uploadedAt: safeStr(80),
   charCount: z.number().int().min(0).max(50_000),
   pageCount: z.number().int().min(0).max(2000).optional(),
+  needsVisionOcr: z.boolean().optional(),
 });
 
 export const DomainIntelligenceRecordSchema = z.object({
@@ -351,6 +369,17 @@ export const ProjectEnvelopeSchema = z.object({
   architecture: ArchitectureRecordSchema.optional(),
   copilotHistory: z.array(CopilotMessageRecordSchema).max(80).optional(),
   blueprintApprovedSections: z.array(safeStr(60)).max(20).optional(),
+  clientThreads: z
+    .array(
+      z.object({
+        id: safeId,
+        sender: safeStr(120),
+        timestamp: safeStr(80),
+        body: safeStr(2000),
+      })
+    )
+    .max(200)
+    .optional(),
   createdAt: safeStr(80),
   updatedAt: safeStr(80),
 });

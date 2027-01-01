@@ -1,12 +1,12 @@
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   Bot,
-  BookOpen,
   CheckSquare,
   Compass,
   Download,
   FileSearch,
   FileText,
+  FolderPlus,
   GitBranch,
   Home,
   LayoutDashboard,
@@ -15,6 +15,8 @@ import {
   Lock,
   Menu,
   MessageSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Settings,
   ShieldAlert,
@@ -212,6 +214,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [activeView, setActiveView] = useState<AppView>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showNewModal, setShowNewModal] = useState(false);
   const [health, setHealth] = useState<ServerHealth>({
     ok: false,
@@ -237,9 +240,7 @@ export default function App() {
 
   // Persist ONLY local/guest projects in localStorage so private server-synced account projects never leak on shared browsers
   useEffect(() => {
-    if (authUser) {
-      saveProjects(projects.filter((p) => p.isDemo));
-    } else {
+    if (!authUser) {
       saveProjects(projects);
     }
   }, [projects, authUser]);
@@ -322,7 +323,17 @@ export default function App() {
   }, []);
 
   const activeProject = useMemo(() => {
-    return projects.find((p) => p.id === settings.activeProjectId) || projects[0];
+    return projects.find((p) => p.id === settings.activeProjectId) || projects[0] || null;
+  }, [projects, settings.activeProjectId]);
+
+  useEffect(() => {
+    if (projects.length > 0) {
+      if (!settings.activeProjectId || !projects.some((p) => p.id === settings.activeProjectId)) {
+        setSettings((s) => ({ ...s, activeProjectId: projects[0].id }));
+      }
+    } else if (settings.activeProjectId) {
+      setSettings((s) => ({ ...s, activeProjectId: null }));
+    }
   }, [projects, settings.activeProjectId]);
 
   const updateProject = (id: string, updater: (p: Project) => Project) => {
@@ -1560,7 +1571,32 @@ export default function App() {
     }
   };
 
-  const activeReadiness = useMemo(() => calculateReadiness(activeProject), [activeProject]);
+  const activeReadiness = useMemo(() => {
+    if (!activeProject) {
+      return {
+        overallScore: 0,
+        band: 'Low' as const,
+        totalRequirements: 0,
+        confirmedCount: 0,
+        needsClarificationCount: 0,
+        missingCount: 0,
+        conflictingCount: 0,
+        assumedCount: 0,
+        proposedCount: 0,
+        verifiedQuotesCount: 0,
+        unverifiedQuotesCount: 0,
+        criteriaCoveragePct: 0,
+        testableCount: 0,
+        untestableCount: 0,
+        openCriticalRisks: 0,
+        pendingChanges: 0,
+        pendingDecisions: 0,
+        formulaComponents: [],
+        blockers: ['No active project selected. Create your first project to start.'],
+      };
+    }
+    return calculateReadiness(activeProject);
+  }, [activeProject]);
 
   const currentNavLabel =
     NAV_GROUPS.flatMap((g) => g.items).find((i) => i.id === activeView)?.label || 'Home';
@@ -1575,7 +1611,7 @@ export default function App() {
 
   const SidebarContent = (
     <div className="flex flex-col h-full glass-sidebar">
-      <div className="h-14 px-5 flex items-center justify-between border-b border-[#E6E2DA]/80 shrink-0">
+      <div className="h-14 px-4 flex items-center justify-between border-b border-[#E6E2DA]/80 shrink-0">
         <button
           type="button"
           onClick={() => navigate('overview')}
@@ -1588,6 +1624,15 @@ export default function App() {
             <span className="text-sm font-extrabold tracking-tight text-[#0F0E0D] leading-none">BuildSignal</span>
             <span className="text-[10px] font-mono font-medium text-[#767169] tracking-wider mt-0.5">ProofChain 2.0</span>
           </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSidebarCollapsed(true)}
+          className="hidden lg:flex p-1.5 rounded-lg text-[#767169] hover:text-[#0F0E0D] hover:bg-black/5 transition-colors"
+          title="Collapse sidebar"
+          aria-label="Collapse sidebar"
+        >
+          <PanelLeftClose className="w-4 h-4" />
         </button>
       </div>
 
@@ -1626,36 +1671,44 @@ export default function App() {
       <div className="p-3 border-b border-[#E6E2DA]/75 bg-[#F8F7F3]/60">
         <div className="flex items-center justify-between px-1 mb-1.5">
           <label className="text-[11px] font-semibold text-[#4F4B45]">Active Project</label>
-          <span
-            className={`text-[10px] font-bold tracking-wide ${
-              activeProject.isDemo ? 'text-[#B45309]' : 'text-[#0F0E0D]'
-            }`}
-          >
-            {activeProject.isDemo ? 'DEMO' : 'CUSTOMER'}
+          <span className="text-[10px] font-bold tracking-wide text-[#0F0E0D]">
+            {activeProject ? (activeProject.isDemo ? 'DEMO' : 'CUSTOMER') : 'EMPTY'}
           </span>
         </div>
-        <select
-          aria-label="Select active project"
-          value={activeProject.id}
-          onChange={(e) => selectProject(e.target.value)}
-          className="w-full px-2.5 py-1.5 text-xs font-semibold bg-white border border-[#DCD6CC] rounded-xl text-[#0F0E0D] shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_2px_8px_-4px_rgba(15,14,13,0.08)]"
-        >
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <div className="mt-2.5 px-1 flex items-center justify-between text-[11px] font-mono font-semibold text-[#4F4B45] tabular-nums">
-          <span>Readiness {activeReadiness.overallScore}/100</span>
-          <span>v{activeProject.currentVersion}</span>
-        </div>
-        <div className="mt-1.5 mx-1 h-1.5 rounded-full progress-gloss-track overflow-hidden">
-          <div
-            className="h-full w-full progress-bar-fill rounded-full bg-gradient-to-r from-[#DF691B] to-[#F4A236]"
-            style={{ transform: `scaleX(${Math.max(0.04, activeReadiness.overallScore / 100)})` }}
-          />
-        </div>
+        {projects.length > 0 && activeProject ? (
+          <>
+            <select
+              aria-label="Select active project"
+              value={activeProject.id}
+              onChange={(e) => selectProject(e.target.value)}
+              className="w-full px-2.5 py-1.5 text-xs font-semibold bg-white border border-[#DCD6CC] rounded-xl text-[#0F0E0D] shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_2px_8px_-4px_rgba(15,14,13,0.08)]"
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <div className="mt-2.5 px-1 flex items-center justify-between text-[11px] font-mono font-semibold text-[#4F4B45] tabular-nums">
+              <span>Readiness {activeReadiness.overallScore}/100</span>
+              <span>v{activeProject.currentVersion}</span>
+            </div>
+            <div className="mt-1.5 mx-1 h-1.5 rounded-full progress-gloss-track overflow-hidden">
+              <div
+                className="h-full w-full progress-bar-fill rounded-full bg-gradient-to-r from-[#DF691B] to-[#F4A236]"
+                style={{ transform: `scaleX(${Math.max(0.04, activeReadiness.overallScore / 100)})` }}
+              />
+            </div>
+          </>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setShowNewModal(true)}
+            className="w-full mt-1 px-3 py-2 text-xs font-bold text-center text-[#DF691B] bg-white border border-dashed border-[#DF691B]/40 rounded-xl hover:bg-[#DF691B]/5 transition-colors"
+          >
+            + Create First Project
+          </button>
+        )}
       </div>
 
       {/* Navigation Groups */}
@@ -1699,9 +1752,17 @@ export default function App() {
         <div className="ambient-orb ambient-orb-mint" />
       </div>
 
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-[248px] shrink-0 sticky top-0 h-screen no-print">
-        {SidebarContent}
+      {/* Desktop Collapsible Sidebar */}
+      <aside
+        className={`hidden lg:block shrink-0 sticky top-0 h-screen no-print transition-all duration-300 ease-in-out ${
+          sidebarCollapsed
+            ? 'w-0 -translate-x-full overflow-hidden opacity-0 pointer-events-none'
+            : 'w-[248px] translate-x-0 opacity-100'
+        }`}
+      >
+        <div className="w-[248px] h-full">
+          {SidebarContent}
+        </div>
       </aside>
 
       {/* Mobile Navigation Drawer */}
@@ -1735,28 +1796,29 @@ export default function App() {
             >
               <Menu className="w-5 h-5" />
             </button>
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((prev) => !prev)}
+              className="hidden lg:flex p-2 -ml-2 text-[#4F4B45] hover:text-[#0F0E0D] hover:bg-black/5 rounded-lg transition-colors items-center justify-center"
+              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="w-5 h-5 text-[#DF691B]" />
+              ) : (
+                <PanelLeftClose className="w-5 h-5 text-[#767169]" />
+              )}
+            </button>
             <div className="flex items-center gap-2 text-xs text-[#767169] min-w-0">
-              <span className="hidden sm:inline truncate max-w-[220px] font-medium">{activeProject.name}</span>
+              <span className="hidden sm:inline truncate max-w-[220px] font-medium">
+                {activeProject ? activeProject.name : 'No Active Project'}
+              </span>
               <span className="hidden sm:inline text-[#D2CCC1]">/</span>
               <span className="text-[#0F0E0D] font-bold whitespace-nowrap">{currentNavLabel}</span>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                navigate('overview');
-                setTimeout(() => {
-                  const el = document.getElementById('examples-section');
-                  if (el) el.scrollIntoView({ behavior: 'smooth' });
-                }, 100);
-              }}
-              className="btn-spring inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 rounded-full whitespace-nowrap shadow-md hover:scale-105"
-            >
-              <BookOpen className="w-3.5 h-3.5 text-white" />
-              <span className="hidden sm:inline">Live sandboxes</span>
-            </button>
             <button
               type="button"
               onClick={() => setShowAuthModal(true)}
@@ -1801,7 +1863,7 @@ export default function App() {
             {activeView === 'dashboard' && (
               <DashboardView
                 projects={projects}
-                activeProjectId={activeProject.id}
+                activeProjectId={activeProject ? activeProject.id : ''}
                 onSelectProject={selectProject}
                 onDuplicateProject={handleDuplicateProject}
                 onDeleteProject={handleDeleteProject}
@@ -1810,7 +1872,38 @@ export default function App() {
               />
             )}
 
-            {activeView === 'copilot' && (
+            {!activeProject && activeView !== 'overview' && activeView !== 'dashboard' && activeView !== 'settings' && activeView !== 'privacy' && (
+              <div className="max-w-xl mx-auto py-16 px-6 text-center bg-white border border-[#E6E2DA] rounded-[24px] shadow-sm">
+                <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-[#0F0E0D] text-white flex items-center justify-center shadow-md">
+                  <FolderPlus className="w-7 h-7 text-[#F4A236]" />
+                </div>
+                <h2 className="text-xl font-bold text-[#0F0E0D] tracking-tight">No Active Project</h2>
+                <p className="mt-2 text-xs text-[#6E6A63] max-w-sm mx-auto leading-relaxed">
+                  All demo projects have been removed. Create your own custom project or start from a client brief.
+                </p>
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowNewModal(true)}
+                    className="btn-obsidian inline-flex items-center gap-2 px-5 py-2 text-xs font-bold rounded-full shadow"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Create New Project
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('overview')}
+                    className="btn-gloss-glass px-4 py-2 text-xs font-semibold rounded-full"
+                  >
+                    Go to Overview
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {activeProject && (
+              <>
+                {activeView === 'copilot' && (
               <CopilotView
                 project={activeProject}
                 isBusy={busyTask === 'copilot'}
@@ -2069,6 +2162,8 @@ export default function App() {
                 onNotify={notify}
               />
             )}
+              </>
+            )}
 
             {activeView === 'privacy' && (
               <PrivacyView
@@ -2087,8 +2182,8 @@ export default function App() {
                 onResetDemos={() => {
                   const fresh = resetToDemoProjects();
                   setProjects(fresh);
-                  setSettings((s) => ({ ...s, activeProjectId: fresh[0].id }));
-                  notify('Reset to the 6 curated judge demo projects.', 'success');
+                  setSettings((s) => ({ ...s, activeProjectId: null }));
+                  notify('Cleared workspace. Ready for your custom projects.', 'info');
                 }}
                 onClearData={() => {
                   clearAllLocalData();
@@ -2097,9 +2192,9 @@ export default function App() {
                   setSettings({
                     aiConsentGranted: true,
                     preferDemoMode: false,
-                    activeProjectId: fresh[0].id,
+                    activeProjectId: null,
                   });
-                  notify('Cleared browser data and restored fresh defaults.', 'info');
+                  notify('Cleared browser data. Ready to create your first project.', 'info');
                 }}
                 onNotify={notify}
               />

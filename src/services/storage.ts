@@ -1,5 +1,4 @@
 import type { Project } from '../types/buildsignal';
-import { createSampleProjects } from '../data/samples';
 
 const PROJECTS_KEY = 'buildsignal_projects_v1';
 const SETTINGS_KEY = 'buildsignal_settings_v1';
@@ -13,64 +12,68 @@ export interface AppSettings {
 const DEFAULT_SETTINGS: AppSettings = {
   aiConsentGranted: true,
   preferDemoMode: false,
-  activeProjectId: 'proj-delivery-demo',
+  activeProjectId: null,
 };
+
+export function isDemoProject(p: Partial<Project> | null | undefined): boolean {
+  if (!p) return false;
+  if (p.isDemo === true) return true;
+  const id = p.id || '';
+  if (
+    id === 'proj-ecommerce-demo' ||
+    id === 'proj-medical-demo' ||
+    id === 'proj-education-demo' ||
+    id === 'proj-transit-demo' ||
+    id === 'proj-delivery-demo' ||
+    id === 'proj-chaiconnect-demo' ||
+    id.endsWith('-demo')
+  ) {
+    return true;
+  }
+  return false;
+}
 
 export function loadProjects(): Project[] {
   try {
     const raw = localStorage.getItem(PROJECTS_KEY);
     if (!raw) {
-      const seeded = createSampleProjects();
-      saveProjects(seeded);
-      return seeded;
+      return [];
     }
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length === 0) {
-      const seeded = createSampleProjects();
-      saveProjects(seeded);
-      return seeded;
+      return [];
     }
-    const normalized = (parsed as Project[]).map((p) => ({
-      ...p,
-      tasks: Array.isArray(p.tasks) ? p.tasks : [],
-      implementationEvidence: Array.isArray(p.implementationEvidence) ? p.implementationEvidence : [],
-    }));
+    // Filter out all demo projects - user request: only user-created projects remain
+    const userOnly = (parsed as Project[])
+      .filter((p) => !isDemoProject(p))
+      .map((p) => ({
+        ...p,
+        isDemo: false,
+        tasks: Array.isArray(p.tasks) ? p.tasks : [],
+        implementationEvidence: Array.isArray(p.implementationEvidence) ? p.implementationEvidence : [],
+      }));
 
-    const samples = createSampleProjects();
-    const missingDemos = samples.filter((demo) => {
-      const demoLower = demo.name.trim().toLowerCase();
-      return !normalized.some((existing) => {
-        if (existing.id === demo.id) return true;
-        const existingLower = existing.name.trim().toLowerCase();
-        if (existingLower === demoLower) return true;
-        if (demo.id === 'proj-chaiconnect-demo' && existingLower === 'chai') return true;
-        return false;
-      });
-    });
-
-    if (missingDemos.length > 0) {
-      const merged = [...normalized, ...missingDemos];
-      saveProjects(merged);
-      return merged;
-    }
-    return normalized;
+    saveProjects(userOnly);
+    return userOnly;
   } catch {
-    return createSampleProjects();
+    return [];
   }
 }
 
 export function saveProjects(projects: Project[]): void {
   try {
-    localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects));
+    // Only persist user-created projects
+    const userOnly = projects.filter((p) => !isDemoProject(p));
+    localStorage.setItem(PROJECTS_KEY, JSON.stringify(userOnly));
   } catch {
     // Storage quota exceeded or unavailable; keep runtime state alive
   }
 }
 
 export function resetToDemoProjects(): Project[] {
-  const seeded = createSampleProjects();
-  saveProjects(seeded);
-  return seeded;
+  // Clear projects when reset is requested so only fresh user workspace is kept
+  saveProjects([]);
+  return [];
 }
 
 export function clearAllLocalData(): void {

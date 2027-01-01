@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LAVKAR (ProofChain 2.0) — Official Product Documentation & Submission Report</title>
+  <style>
+    :root {
+      --bg: #FAF9F6;
+      --card: #FFFFFF;
+      --text: #0F0E0D;
+      --muted: #6E6A63;
+      --border: #E6E2DA;
+      --accent: #DF691B;
+      --accent-light: #FDF3E7;
+    }
+    @media print {
+      body { background: #FFFFFF !important; }
+      .no-print { display: none !important; }
+      .page-break { page-break-before: always; }
+      @page { margin: 20mm; }
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      margin: 0;
+      padding: 40px 20px;
+    }
+    .container {
+      max-width: 850px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 50px 60px;
+      box-shadow: 0 10px 30px rgba(15, 14, 13, 0.05);
+    }
+    .no-print {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      display: flex;
+      gap: 10px;
+      z-index: 100;
+    }
+    .btn {
+      background: var(--text);
+      color: white;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 14px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+      transition: opacity 0.2s;
+    }
+    .btn:hover { opacity: 0.9; }
+    .btn-accent {
+      background: var(--accent);
+    }
+    h1 { font-size: 28px; letter-spacing: -0.03em; margin-bottom: 8px; color: var(--text); }
+    h2 { font-size: 20px; border-bottom: 2px solid var(--border); padding-bottom: 6px; margin-top: 36px; margin-bottom: 16px; color: var(--text); }
+    h3 { font-size: 16px; margin-top: 24px; margin-bottom: 8px; color: var(--text); }
+    p, li { font-size: 14px; color: var(--muted); margin-bottom: 10px; }
+    strong { color: var(--text); }
+    ul { margin: 0 0 16px 20px; padding: 0; }
+    li { margin-bottom: 6px; }
+    .subtitle { font-size: 15px; color: var(--muted); margin-bottom: 24px; font-weight: 500; }
+    .badge {
+      display: inline-block;
+      background: var(--accent-light);
+      color: var(--accent);
+      padding: 4px 12px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 16px;
+    }
+    .team-card {
+      background: #F8F7F3;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px 24px;
+      margin-bottom: 30px;
+    }
+    .team-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 10px;
+    }
+    @media (max-width: 600px) {
+      .team-grid { grid-template-columns: 1fr; }
+    }
+    code, pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      background: #F5F3EE;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 13px;
+      color: var(--text);
+    }
+    pre {
+      padding: 16px;
+      border-radius: 8px;
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      line-height: 1.45;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="no-print">
+    <button class="btn btn-accent" onclick="window.print()">📥 Print / Save as PDF</button>
+    <button class="btn" onclick="window.location.href='/'">← Back to App</button>
+  </div>
+
+  <div class="container">
+    <span class="badge">Team LAVKAR · Official Hackathon Submission</span>
+    <h1>LAVKAR (ProofChain 2.0)</h1>
+    <p class="subtitle">From Client Request to Verified Product — Official Product Documentation &amp; Submission Report</p>
+
+    <!-- Team Information Card -->
+    <div class="team-card">
+      <h3 style="margin-top:0; color: var(--text);">Team Submission Credentials</h3>
+      <div class="team-grid">
+        <div>
+          <p><strong>Team Name:</strong> LAVKAR</p>
+          <p><strong>Team Leader:</strong> Gaurav Wakle</p>
+          <p><strong>Team Leader Email:</strong> gauravwakle96@gmail.com</p>
+        </div>
+        <div>
+          <p><strong>Team Members:</strong></p>
+          <p style="color: var(--text); font-weight: 500;">Gaurav Fakirrao Wakle, Rudransh Jaiswal, Omkar Jadhav, Vaibhav Kawde</p>
+          <p><strong>Live URL:</strong> <a href="https://ais-pre-bynex6l7rwkbptnkzagvx4-992482354910.asia-northeast1.run.app" target="_blank">View Live App</a></p>
+        </div>
+      </div>
+    </div>
+
+    <h2>1. Executive Summary &amp; Project Overview</h2>
+    <p><strong>BuildSignal (ProofChain 2.0)</strong> is a universal, customer-driven AI Project Intelligence and Requirements Engineering platform powered by <strong>ProofChain Intelligence</strong>. It bridges the gap between messy client briefs (WhatsApp messages, chaotic email threads, unorganized PDFs, and screenshots) and verifiable engineering deliverables.</p>
+    <p>Unlike traditional AI assistants that hallucinate assumptions, BuildSignal enforces strict architectural integrity: <em>AI assists reasoning; deterministic code enforces correctness.</em> Every requirement is bound to source citations, acceptance criteria, engineering tasks, GitHub commit/PR verification, and release gates.</p>
+
+    <h2>2. Problem Statement &amp; Target Users</h2>
+    <p><strong>The Problem</strong>: Software development projects routinely fail or suffer catastrophic scope creep due to ambiguous initial client requests. Agencies, freelancers, and product engineering teams waste hundreds of hours reconciling conflicting stakeholder requirements, unstructured WhatsApp briefs, and undocumented expectations without protection against bad intake data.</p>
+    <p><strong>Target Users</strong>: Product Agencies &amp; Software Consultancies, Freelancers &amp; Solopreneurs, and Enterprise Engineering Leads enforcing strict release gates.</p>
+
+    <h2>3. Product Solution &amp; Signature Innovation (ProofChain)</h2>
+    <p>BuildSignal's flagship innovation is the <strong>ProofChain Intelligence Engine</strong>, establishing an unbroken traceability chain:</p>
+    <pre>Client Brief / Hinglish Thread / Screenshot 
+  ↓ 
+Verified Source Quote 
+  ↓ 
+Structured Requirement (AI + Deterministic Scanner) 
+  ↓ 
+Scenario Trade-Offs &amp; Architectural Decisions 
+  ↓ 
+BDD Acceptance Criteria &amp; Testability Scores 
+  ↓ 
+Engineering Tasks &amp; Implementation Evidence 
+  ↓ 
+SSRF-Safe GitHub Commit &amp; PR Verification 
+  ↓ 
+7-Question ProofChain Integrity Audit &amp; Release Gate</pre>
+    <ul>
+      <li><strong>Deterministic Quote Verification</strong>: Automatically downgrades unverified quotations from <em>Confirmed</em> to <em>Proposed</em>.</li>
+      <li><strong>Browser-Local PII Shield</strong>: Sanitizes PII locally before outbound Gemini calls (`store: false`) while keeping the restoration token map in browser memory.</li>
+      <li><strong>Protected 5-Sheet Excel Sign-Off Round-Trip (`.xlsx`)</strong>: Generates formatted workbooks for offline review and re-imports validated approvals securely.</li>
+    </ul>
+
+    <h2>4. End-to-End User Workflow &amp; 6 Curated Judge Sandboxes</h2>
+    <p>Includes 6 pre-loaded judge scenarios (Neighborhood Delivery App, ChaiConnect, Public Transit Booking, E-Commerce Storefront, Regional Telemedicine Portal, Adaptive Exam Prep Studio) and supports dual modes: <strong>Brief Mode (5 Views)</strong> and <strong>ProofChain Mode (All 17 Views)</strong>.</p>
+
+    <h2>5. Technology Stack &amp; Architecture</h2>
+    <ul>
+      <li><strong>Frontend</strong>: React 19, TypeScript, Tailwind CSS, Lucide Icons, Vite SPA.</li>
+      <li><strong>Backend</strong>: Node.js, Express, TypeScript (`tsx server.ts`), Vite middleware.</li>
+      <li><strong>Database</strong>: SQLite with Write-Ahead Logging (WAL) and `better-sqlite3`, salted `scrypt` hashing, and signed `HttpOnly` cookies.</li>
+      <li><strong>AI Integration</strong>: Server-side proxy (`/api/*`) utilizing `@google/genai` with `store: false` compliance and offline deterministic fallbacks.</li>
+    </ul>
+
+    <h2>6. Testing, Reliability, and Validation Benchmarks</h2>
+    <ul>
+      <li><strong>Vitest Unit &amp; Integration Suite (`42/42 Passing`)</strong>: Validates security, password hashing, session isolation, and 5-sheet `.xlsx` workbook generation with formula injection protection.</li>
+      <li><strong>Playwright E2E Suite (`5/5 Passing`)</strong>: Validates core user navigation and brief intake.</li>
+      <li><strong>Validation Benchmark</strong>: 26-case deterministic test benchmark (`EV-01`–`EV-26`).</li>
+    </ul>
+
+    <h2>7. Privacy, Security, Accessibility &amp; Responsible Design</h2>
+    <p>Zero API key exposure in browser, browser-local PII scrubbing, salted `scrypt` password hashes, CSRF protection, and accessible warm editorial UI design.</p>
+
+    <h2>8. Known Limitations &amp; Future Roadmap</h2>
+    <p><strong>Limitations</strong>: Single-instance SQLite WAL database (multi-region scale requires Cloud SQL/Postgres migration); public GitHub unauthenticated lookups (private repos require optional `GITHUB_TOKEN`).</p>
+    <p><strong>Roadmap</strong>: PostgreSQL migration, real-time WebSockets multi-user collaboration, and Jira/Linear two-way task sync.</p>
+
+    <h2>9. Team &amp; Contribution Details</h2>
+    <ul>
+      <li><strong>Team Name</strong>: LAVKAR</li>
+      <li><strong>Team Leader</strong>: Gaurav Wakle (gauravwakle96@gmail.com)</li>
+      <li><strong>Team Members</strong>: Gaurav Fakirrao Wakle, Rudransh Jaiswal, Omkar Jadhav, Vaibhav Kawde</li>
+      <li><strong>Contributions</strong>: Full-stack architecture, deterministic engine design, PII shield, Excel round-trip, SQLite WAL backend, testing suites, and documentation.</li>
+    </ul>
+  </div>
+</body>
+</html>

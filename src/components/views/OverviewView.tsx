@@ -13,6 +13,7 @@ import {
   Layers,
   Link2,
   MessageSquareWarning,
+  Plus,
   ShieldCheck,
   Sparkles,
   Zap,
@@ -61,7 +62,7 @@ export function OverviewView({
   onQuickCreateProject,
 }: {
   projects: Project[];
-  activeProject: Project;
+  activeProject?: Project | null;
   geminiConfigured: boolean;
   onSelectProject: (id: string) => void;
   onNavigate: (view: AppView) => void;
@@ -76,9 +77,76 @@ export function OverviewView({
 
   const piiPreview = useMemo(() => scrubPiiForAi(pasteInput), [pasteInput]);
 
-  const readiness = useMemo(() => calculateReadiness(activeProject), [activeProject]);
-  const proofCoverage = useMemo(() => calculateProofChainCoverage(activeProject), [activeProject]);
-  const releaseGate = useMemo(() => computeReleaseReadiness(activeProject), [activeProject]);
+  const readiness = useMemo(() => {
+    if (!activeProject) {
+      return {
+        overallScore: 0,
+        band: 'Low' as const,
+        totalRequirements: 0,
+        confirmedCount: 0,
+        needsClarificationCount: 0,
+        missingCount: 0,
+        conflictingCount: 0,
+        assumedCount: 0,
+        proposedCount: 0,
+        verifiedQuotesCount: 0,
+        unverifiedQuotesCount: 0,
+        criteriaCoveragePct: 0,
+        testableCount: 0,
+        untestableCount: 0,
+        openCriticalRisks: 0,
+        pendingChanges: 0,
+        pendingDecisions: 0,
+        formulaComponents: [],
+        blockers: [],
+      };
+    }
+    return calculateReadiness(activeProject);
+  }, [activeProject]);
+
+  const proofCoverage = useMemo(() => {
+    if (!activeProject) {
+      return {
+        totalRequirements: 0,
+        withCriteria: 0,
+        withTasks: 0,
+        withTests: 0,
+        implementedUnverified: 0,
+        fullyVerified: 0,
+        outdatedNodes: 0,
+        criteriaPct: 0,
+        taskPct: 0,
+        testPct: 0,
+        verifiedPct: 0,
+        gaps: {
+          withoutCriteria: [],
+          withoutTasks: [],
+          withoutTests: [],
+          implementedUnverified: [],
+          outdatedRequirements: [],
+        },
+      };
+    }
+    return calculateProofChainCoverage(activeProject);
+  }, [activeProject]);
+
+  const releaseGate = useMemo(() => {
+    if (!activeProject) {
+      return {
+        isReleaseReady: false,
+        label: 'Needs Verification' as const,
+        score: 0,
+        verifiedRequirements: 0,
+        totalActiveRequirements: 0,
+        failedTestsCount: 0,
+        notExecutedTestsCount: 0,
+        outdatedItemsCount: 0,
+        pendingEvidenceCount: 0,
+        blockers: [],
+      };
+    }
+    return computeReleaseReadiness(activeProject);
+  }, [activeProject]);
 
   // Live deterministic trap scanner on whatever the user pastes right inside the floating hero card
   const liveScan = useMemo(() => {
@@ -575,41 +643,42 @@ export function OverviewView({
         </div>
       </section>
 
-      {/* 4. Examples Section with Collapsible Content */}
+      {/* 4. Projects Section */}
       <section id="examples-section">
         <div className="flex items-end justify-between gap-4 mb-5">
           <div>
-            <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#767169]">Live sandboxes</p>
-            <h2 className="mt-1 text-xl sm:text-2xl font-semibold text-[#0F0E0D]">Ready-to-explore scenarios</h2>
+            <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#767169]">Active Workspace</p>
+            <h2 className="mt-1 text-xl sm:text-2xl font-semibold text-[#0F0E0D]">Your Projects</h2>
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowExamplesContent((v) => !v)}
-              className="btn-gloss-glass px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5"
+              onClick={onOpenNewProject}
+              className="btn-obsidian px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5"
             >
-              {showExamplesContent ? 'Hide Content ▲' : 'Show Content ▼'}
+              <Plus className="w-3.5 h-3.5" />
+              New Project
             </button>
             <button
               type="button"
               onClick={() => onNavigate('dashboard')}
               className="btn-gloss-glass px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap"
             >
-              View all projects
+              View all
             </button>
           </div>
         </div>
 
-        {showExamplesContent && (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 view-enter">
-            {projects.slice(0, 4).map((proj, idx) => {
+        {projects.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 view-enter">
+            {projects.map((proj, idx) => {
               const r = calculateReadiness(proj);
-              const isSelected = proj.id === activeProject.id;
+              const isSelected = Boolean(activeProject && proj.id === activeProject.id);
               return (
                 <div
                   key={proj.id}
                   className={`card-lift bg-[#FFFFFF] border rounded-[22px] p-5 flex flex-col justify-between stagger-${(idx % 4) + 1} ${
-                    isSelected ? 'border-[#0F0E0D]/40' : 'border-[#E6E2DA]'
+                    isSelected ? 'border-[#0F0E0D]/40 ring-1 ring-[#0F0E0D]/10' : 'border-[#E6E2DA]'
                   }`}
                 >
                   <div>
@@ -623,11 +692,7 @@ export function OverviewView({
                     </p>
                     <div className="mt-2 h-1.5 w-full rounded-full progress-gloss-track overflow-hidden">
                       <div
-                        className={`h-full w-full progress-bar-fill rounded-full ${
-                          r.overallScore >= 70
-                            ? 'bg-[#0D0D0E]'
-                            : 'bg-gradient-to-r from-[#DF691B] to-[#F4A236]'
-                        }`}
+                        className="h-full w-full progress-bar-fill rounded-full bg-gradient-to-r from-[#DF691B] to-[#F4A236]"
                         style={{ transform: `scaleX(${Math.max(0.04, r.overallScore / 100)})` }}
                       />
                     </div>
@@ -645,30 +710,33 @@ export function OverviewView({
                     type="button"
                     onClick={() => {
                       onSelectProject(proj.id);
-                      onNavigate(proj.id === 'proj-transit-demo' ? 'proofchain' : 'workspace');
+                      onNavigate('workspace');
                     }}
                     className={`mt-4 inline-flex items-center justify-between w-full px-4 py-2.5 text-xs font-semibold rounded-full ${
-                      proj.id === 'proj-transit-demo' ? 'btn-obsidian' : 'btn-gloss-glass'
+                      isSelected ? 'btn-obsidian' : 'btn-gloss-glass'
                     }`}
                   >
-                    <span>
-                      {proj.id === 'proj-transit-demo'
-                        ? 'Open ProofChain'
-                        : isSelected
-                        ? 'Continue working'
-                        : 'Load scenario'}
-                    </span>
-                    {isSelected ? (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#DF691B]" />
-                    ) : proj.id === 'proj-transit-demo' ? (
-                      <GitBranch className="w-3.5 h-3.5 text-[#F4A236]" />
-                    ) : (
-                      <Layers className="w-3.5 h-3.5 text-[#767169]" />
-                    )}
+                    <span>{isSelected ? 'Continue working' : 'Open project'}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
               );
             })}
+          </div>
+        ) : (
+          <div className="bg-white border border-[#E6E2DA] rounded-[22px] p-8 text-center max-w-lg mx-auto">
+            <h3 className="text-base font-semibold text-[#0F0E0D]">No projects created yet</h3>
+            <p className="mt-1.5 text-xs text-[#767169] leading-relaxed">
+              Create your first project using the intake form above or click below to start with your client brief.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenNewProject}
+              className="mt-4 btn-obsidian inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold rounded-full"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Create Project
+            </button>
           </div>
         )}
       </section>

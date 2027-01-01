@@ -1720,6 +1720,15 @@ async function createServer() {
     }
   });
 
+  app.get('/documentation.html', (_req: Request, res: Response) => {
+    const docPath = path.resolve(__dirname, 'public', 'documentation.html');
+    if (fs.existsSync(docPath)) {
+      res.sendFile(docPath);
+    } else {
+      res.status(404).send('Documentation HTML not found.');
+    }
+  });
+
   // Explicit 404 for unknown API paths so they never fall through to index.html
   app.all('/api/*', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API route not found.', code: 'NOT_FOUND' });

@@ -499,7 +499,7 @@ export function SettingsView({
 
       {/* Data Management */}
       <section className="bg-[#FFFFFF] border border-[#E6E2DA] rounded-2xl p-6 space-y-4">
-        <h2 className="text-sm font-bold text-[#0F0E0D]">Demo vs. Local Persistence Management</h2>
+        <h2 className="text-sm font-bold text-[#0F0E0D]">Local Persistence Management</h2>
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
@@ -507,7 +507,7 @@ export function SettingsView({
             className="btn-spring inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#0F0E0D] bg-[#F2F0EB] border border-[#D4CEC4] rounded-xl hover:bg-[#E8E4DC]"
           >
             <RotateCcw className="w-3.5 h-3.5 text-[#0F0E0D]" />
-            Reset to 4 Demo Projects
+            Reset Project Workspace
           </button>
           <button
             type="button"
@@ -523,16 +523,16 @@ export function SettingsView({
       {/* Honesty Notes */}
       <section className="bg-[#F7F6F3] border border-[#E6E2DA] rounded-2xl p-5 space-y-1.5 text-xs text-[#4F4B45] leading-relaxed">
         <h2 className="text-sm font-bold text-[#0F0E0D]">Architecture &amp; Honesty Disclosure</h2>
-        <p>• Guest Demo Mode persists locally in your browser. Signed-in accounts persist exclusively on the server in an ACID SQLite WAL database (`.buildsignal-data/buildsignal.db`) with async `scrypt` password hashing, hashed `HttpOnly` cookies, and owner-scoped queries (never written into shared browser `localStorage`).</p>
+        <p>• Guest mode persists locally in your browser. Signed-in accounts persist exclusively on the server in an ACID SQLite WAL database (`.buildsignal-data/buildsignal.db`) with async `scrypt` password hashing, hashed `HttpOnly` cookies, and owner-scoped queries (never written into shared browser `localStorage`).</p>
         <p>• `PATCH /api/ai/config` scopes model and quota preferences per authenticated user; public client review links use server-issued expiring tokens that can be rotated anytime by the owner.</p>
         <p>• Uploaded PDF and DOCX files undergo magic-byte verification, archive size checks, and worker-thread timeout sandboxing.</p>
       </section>
 
       <ConfirmDialog
         open={confirmReset}
-        title="Reset Demo Projects"
-        message="Restore the curated judge demo projects (Neighborhood Delivery, ChaiConnect, Transit ProofChain, E-Commerce, Medical, Education) and reset demo modifications?"
-        confirmLabel="Reset Demos"
+        title="Reset Project Workspace"
+        message="Clear all stored projects and start fresh with an empty workspace for your custom projects?"
+        confirmLabel="Reset Workspace"
         onCancel={() => setConfirmReset(false)}
         onConfirm={() => {
           onResetDemos();
@@ -542,7 +542,7 @@ export function SettingsView({
       <ConfirmDialog
         open={confirmClear}
         title="Clear All Local Data"
-        message="Delete all stored projects and settings from this browser and re-seed fresh demo defaults?"
+        message="Delete all stored projects and settings from this browser?"
         confirmLabel="Clear Everything"
         destructive
         onCancel={() => setConfirmClear(false)}

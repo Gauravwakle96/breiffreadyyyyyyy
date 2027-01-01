@@ -1,0 +1,6 @@
+{
+  "name": "BuildSignal",
+  "description": "Turn vague client requests into verified, testable, build-ready project specifications with evidence verification, scenario simulation, dependency impact analysis, and versioned change control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
